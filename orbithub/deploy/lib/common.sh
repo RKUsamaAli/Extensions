@@ -169,7 +169,7 @@ pm2_reload() {
 # Waits until /healthz answers with the expected release name.
 wait_healthy() {
     local release="$1" timeout="${2:-$HEALTHCHECK_TIMEOUT}" port deadline body
-    port="$(app_env PORT 4000)"
+    port="$(app_env PORT 4100)"
     deadline=$(( $(date +%s) + timeout ))
     while (( $(date +%s) < deadline )); do
         body="$(curl -fsS --max-time 3 "http://127.0.0.1:${port}/healthz" 2>/dev/null || true)"
@@ -212,6 +212,8 @@ public_url() {
     [[ -n "$host" ]] || host="${PUBLIC_IP:-}"
     if [[ -n "${API_DOMAIN:-}" && "${SSL_MODE:-letsencrypt}" != "none" ]]; then
         echo "https://${host}"
+    elif [[ -z "${API_DOMAIN:-}" && "${HTTP_PORT:-80}" != "80" ]]; then
+        echo "http://${host}:${HTTP_PORT}"
     else
         echo "http://${host}"
     fi

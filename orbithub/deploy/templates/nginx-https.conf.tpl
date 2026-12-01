@@ -16,8 +16,8 @@ upstream orbithub_app { server 127.0.0.1:{{APP_PORT}}; keepalive 16; }
 
 # ---- HTTP: ACME challenges + redirect to HTTPS --------------------------------
 server {
-    listen 80 default_server;
-    listen [::]:80 default_server;
+    listen {{HTTP_PORT}} {{DEFAULT_SERVER}};
+    listen [::]:{{HTTP_PORT}} {{DEFAULT_SERVER}};
     server_name {{SERVER_NAME}};
 
     location ^~ /.well-known/acme-challenge/ {

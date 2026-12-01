@@ -25,7 +25,7 @@ echo "  current: ${CURRENT:-<nothing deployed>}"
 
 echo
 echo "${C_BOLD}Health${C_RESET}"
-port="$(app_env PORT 4000)"
+port="$(app_env PORT 4100)"
 if body="$(curl -fsS --max-time 3 "http://127.0.0.1:${port}/healthz" 2>/dev/null)"; then ok "app    $body"; else err "app    not responding on 127.0.0.1:${port}"; fi
 if code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "${PUBLIC_URL}/healthz" 2>/dev/null)" && [[ "$code" == 200 ]]; then
     ok "public ${PUBLIC_URL}/healthz"

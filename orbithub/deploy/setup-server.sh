@@ -29,6 +29,14 @@
 #   --ssl-mode letsencrypt|custom|none  --cert PATH --key PATH (custom)
 #   --ssh-port N  --swap-mb N  --node-major N
 #   --extensions LIST   extensions this server offers, e.g. proxydeck (empty = all)
+#   --app-port N        internal port of the app (default 4100; ext-hub uses 4000)
+#   --http-port N       public port without a domain (default 80). On a server that
+#                       already has another site at http://<ip>, use e.g. 8080.
+#
+# Next to ext-hub on the same server: give OrbitHub its own subdomain
+#   sudo ./setup-server.sh --domain hub.example.com --email you@example.com --extensions proxydeck
+# or, without a domain, its own port on the same IP:
+#   sudo ./setup-server.sh --http-port 8080 --extensions proxydeck      # http://<ip>:8080
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -55,6 +63,8 @@ while [[ $# -gt 0 ]]; do
         --swap-mb)      OPT[SWAP_SIZE_MB]="$2"; shift 2 ;;
         --node-major)   OPT[NODE_MAJOR]="$2"; shift 2 ;;
         --extensions)   OPT[ENABLED_EXTS]="$2"; shift 2 ;;
+        --app-port)     OPT[APP_PORT]="$2"; shift 2 ;;
+        --http-port)    OPT[HTTP_PORT]="$2"; shift 2 ;;
         --ssl-only)     MODE="ssl"; shift ;;
         --nginx-only)   MODE="nginx"; shift ;;
         --scripts-only) MODE="scripts"; shift ;;
@@ -238,7 +248,9 @@ sync_app_env() {
     set_env_value "$APP_ENV_FILE" DB_FILE "$SHARED_DIR/data/orbithub.db"
     set_env_value "$APP_ENV_FILE" TRUST_PROXY 1
     set_env_value "$APP_ENV_FILE" ENABLED_EXTS "${ENABLED_EXTS:-}"
-    grep -qE '^PORT=' "$APP_ENV_FILE" || set_env_value "$APP_ENV_FILE" PORT 4000
+    # Internal port of the Node app (nginx forwards to it). 4100 so it can run next to
+    # ext-hub (4000) on the same server.
+    set_env_value "$APP_ENV_FILE" PORT "${APP_PORT:-4100}"
     chown "$APP_USER:$APP_USER" "$APP_ENV_FILE"
     chmod 600 "$APP_ENV_FILE"
     ok "PUBLIC_URL=$(public_url)"
@@ -277,6 +289,10 @@ setup_security() {
     ufw allow "${ssh_port}/tcp" comment 'SSH' >/dev/null 2>&1 || true
     ufw allow 80/tcp comment 'HTTP' >/dev/null 2>&1 || true
     ufw allow 443/tcp comment 'HTTPS' >/dev/null 2>&1 || true
+    if [[ "${HTTP_PORT:-80}" != "80" ]]; then
+        ufw allow "${HTTP_PORT}/tcp" comment 'OrbitHub HTTP' >/dev/null 2>&1 || true
+        warn "Cloud firewall: also open TCP ${HTTP_PORT} (e.g. AWS Security Group inbound rules)."
+    fi
     if ufw --force enable >/dev/null 2>&1; then
         ok "ufw: allowing ${ssh_port}, 80, 443"
     else
@@ -292,9 +308,11 @@ port     = ${ssh_port}
 maxretry = 5
 bantime  = 1h
 
-[nginx-limit-req]
+# Own jail name: a server that also runs ext-hub keeps its [nginx-limit-req] jail.
+[orbithub-limit-req]
 enabled  = true
-port     = http,https
+filter   = nginx-limit-req
+port     = http,https,${HTTP_PORT:-80}
 logpath  = /var/log/nginx/orbithub.error.log
 maxretry = 30
 findtime = 60
@@ -313,12 +331,36 @@ CONF
 }
 
 # --------------------------------------------------- 8. nginx + SSL ---
+# True when an enabled nginx site other than ours is the default_server on port $1.
+other_default_site() {
+    local port="$1" f
+    for f in /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf; do
+        [[ -e "$f" ]] || continue
+        [[ "$(basename "$f")" == "orbithub.conf" ]] && continue
+        grep -qE "^[[:space:]]*listen[[:space:]]+(\[::\]:|[0-9.]+:)?${port}([[:space:]][^;]*)?[[:space:]]default_server" "$f" && return 0
+    done
+    return 1
+}
+
 write_nginx() {
     local variant="$1" cert="${2:-}" key="${3:-}" server_name="${API_DOMAIN:-_}"
+    local http_port="${HTTP_PORT:-80}" default_server="default_server"
+    # With a domain, port 80 is needed anyway (certificate checks, redirect to HTTPS).
+    [[ -n "${API_DOMAIN:-}" ]] && http_port=80
+    # Another site (e.g. ext-hub) already answers requests for this IP on this port:
+    # OrbitHub must not take that over. With a domain, nginx picks the site by name.
+    if other_default_site "$http_port"; then
+        default_server=""
+        if [[ -z "${API_DOMAIN:-}" ]]; then
+            die "Another nginx site already answers http://<ip>:${http_port}. Give OrbitHub its own port (--http-port 8080) or a domain (--domain hub.example.com)."
+        fi
+        log "Another site is the default on port ${http_port}; OrbitHub answers only for ${API_DOMAIN}"
+    fi
     install -m 0644 "$SCRIPT_DIR/templates/orbithub-proxy.conf" /etc/nginx/snippets/orbithub-proxy.conf
     install -m 0644 "$SCRIPT_DIR/templates/orbithub-ssl.conf" /etc/nginx/snippets/orbithub-ssl.conf
     render_template "$SCRIPT_DIR/templates/nginx-${variant}.conf.tpl" /etc/nginx/sites-available/orbithub.conf \
-        SERVER_NAME="$server_name" APP_PORT="$(app_env PORT 4000)" BASE_DIR="$BASE_DIR" SSL_CERT="$cert" SSL_KEY="$key"
+        SERVER_NAME="$server_name" APP_PORT="$(app_env PORT 4100)" BASE_DIR="$BASE_DIR" SSL_CERT="$cert" SSL_KEY="$key" \
+        HTTP_PORT="$http_port" DEFAULT_SERVER="$default_server"
     # Hosts without IPv6 cannot bind [::]:port.
     if [[ ! -s /proc/net/if_inet6 ]]; then
         sed -i '/listen \[::\]/d' /etc/nginx/sites-available/orbithub.conf

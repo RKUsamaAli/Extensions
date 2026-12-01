@@ -91,6 +91,24 @@ disabling a user, removing a device, signing out everywhere or an access expiry 
 on the very next call. Extension calls also check the extension is switched on and the
 `X-Client` version is not below the minimum.
 
+## Next to ext-hub on the same server
+
+OrbitHub has its own user (`orbithub`), folders (`/opt/orbithub`, `/etc/orbithub`), PM2,
+database, nginx site, certificate, cron and fail2ban jail, so it doesn't touch ext-hub. The
+app listens on 127.0.0.1:4100 (ext-hub: 4000). Pick how people reach it:
+
+```sh
+# A) Subdomain (recommended): DNS A record hub.example.com -> server IP first
+sudo ./setup-server.sh --domain hub.example.com --email you@example.com --extensions proxydeck
+
+# B) No domain: same IP, its own port (ext-hub keeps http://<ip>)
+sudo ./setup-server.sh --http-port 8080 --extensions proxydeck      # http://<ip>:8080
+```
+
+Setup refuses to take over a port where another site (ext-hub) already answers without a
+domain, so it can't break ext-hub. A sub-path such as `http://<ip>/orbithub` is not
+supported: the panel, API and extensions use paths from the root.
+
 ## Deploy (Ubuntu 22.04 / 24.04)
 
 Scripts in [`deploy/`](deploy/), same pattern as the web-proxy-portal kit: every deploy is a

@@ -18,8 +18,8 @@ log_format orbithub_main '$remote_addr [$time_local] "$request" $status $body_by
 upstream orbithub_app { server 127.0.0.1:{{APP_PORT}}; keepalive 16; }
 
 server {
-    listen 80 default_server;
-    listen [::]:80 default_server;
+    listen {{HTTP_PORT}} {{DEFAULT_SERVER}};
+    listen [::]:{{HTTP_PORT}} {{DEFAULT_SERVER}};
     server_name {{SERVER_NAME}};
     gzip on; gzip_vary on; gzip_proxied any; gzip_min_length 1024;
     gzip_types text/plain text/css text/javascript application/javascript application/json image/svg+xml;
