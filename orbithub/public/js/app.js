@@ -53,7 +53,6 @@ async function boot() {
   document.querySelectorAll("[data-ext]").forEach((n) => {
     if (!offers(n.dataset.ext)) n.remove();
   });
-  document.getElementById("whoami").textContent = isAdmin ? "Admin" : "User";
   document.getElementById("whoName").textContent = state.user.username;
   const initial = (state.user.username[0] || "?").toUpperCase();
   document.getElementById("avatar").textContent = initial;
@@ -100,6 +99,7 @@ document.getElementById("signOut").addEventListener("click", async () => {
 document.getElementById("menuBtn").addEventListener("click", (e) => {
   const open = nav.classList.toggle("open");
   e.currentTarget.setAttribute("aria-expanded", String(open));
+  if (open) setUserMenu(false);
 });
 
 function setUserMenu(open) {
@@ -108,7 +108,12 @@ function setUserMenu(open) {
 }
 userBtn.addEventListener("click", (e) => {
   e.stopPropagation();
-  setUserMenu(userMenu.hidden);
+  const open = userMenu.hidden;
+  setUserMenu(open);
+  if (open) {
+    nav.classList.remove("open");
+    document.getElementById("menuBtn").setAttribute("aria-expanded", "false");
+  }
 });
 document.addEventListener("click", (e) => {
   if (!userMenu.hidden && !userMenu.contains(e.target) && !userBtn.contains(e.target)) setUserMenu(false);
