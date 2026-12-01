@@ -138,30 +138,26 @@ function iconBtn(icon, label, testid, onclick, tone = "") {
   return b;
 }
 
-/** Name, login and server. A name that only repeats host:port gives way to the username. */
+/** Name, login and server in two lines. A name that only repeats host:port gives way to the username. */
 function proxyIdentity(r) {
   const server = `${r.host}:${r.port}`;
   const plainName = !r.name || r.name === server || r.name === r.host;
   const title = plainName && r.usernameTemplate ? r.usernameTemplate : r.name || server;
   const place = [r.country, r.city].filter(Boolean).join(" · ").toUpperCase();
   const login = !plainName && r.usernameTemplate ? r.usernameTemplate : "";
+  const details = [server, place, login].filter(Boolean).join("  ·  ");
   return el("div", { class: "ident" },
-    el("div", { class: "ident-title" }, el("strong", { title }, title)),
-    el("div", { class: "ident-sub" },
-      el("span", { class: "chip" }, String(r.scheme || "http").toUpperCase()),
-      el("span", { class: "mono", title: server }, server)),
-    login || place
-      ? el("div", { class: "ident-sub" }, place ? el("span", { class: "chip soft" }, place) : null, login ? el("span", { class: "mono", title: login }, login) : null)
-      : null);
+    el("div", { class: "ident-title" }, el("span", { class: "chip" }, String(r.scheme || "http").toUpperCase()), el("strong", { title }, title)),
+    el("div", { class: "ident-sub mono", title: details }, details));
 }
 
-/** Score as a coloured ring with the number inside. */
+/** Score as a small coloured ring with the number inside (band in the tooltip). */
 function scoreRing(sc) {
   const band = scoreBand(sc.value);
   const ring = el("div", { class: "ring " + (band === "none" ? "none" : BAND[band][1]), title: band === "none" ? "Not checked yet" : `Score ${sc.value}/100 · ${BAND[band][0]}` },
     el("b", null, band === "none" ? "–" : String(sc.value)));
   ring.style.setProperty("--p", band === "none" ? 0 : sc.value);
-  return el("div", { class: "score-cell" }, ring, el("span", { class: "hint" }, band === "none" ? "New" : BAND[band][0]));
+  return ring;
 }
 
 /** Bars for the recent checks: height = speed, colour = result (newest on the right). */
@@ -365,8 +361,8 @@ export default async function proxiesPage() {
           if (!sc.samples) return el("span", { class: "hint" }, "No checks yet");
           const meter = el("span", { class: "meter " + (sc.reliability >= 0.8 ? "ok" : sc.reliability >= 0.5 ? "warn" : "bad") }, el("span", { class: "meter-fill" }));
           meter.firstChild.style.width = Math.round(sc.reliability * 100) + "%";
-          return el("div", { class: "health" },
-            el("div", { class: "health-top" }, el("strong", { title: `${sc.okCount} of the last ${sc.samples} checks worked` }, pct(sc.reliability)), el("span", { class: "hint" }, `${sc.okCount}/${sc.samples} OK`), sc.medianMs === null ? null : el("span", { class: "speed" }, sc.medianMs + " ms")),
+          return el("div", { class: "health", title: `${sc.okCount} of the last ${sc.samples} checks worked` },
+            el("div", { class: "health-top" }, el("strong", null, pct(sc.reliability)), el("span", { class: "hint" }, `${sc.okCount}/${sc.samples}`), sc.medianMs === null ? null : el("span", { class: "speed" }, sc.medianMs + " ms")),
             el("div", { class: "health-bar" }, meter, r.recent && r.recent.length ? sparkline(r.recent) : null));
         },
       },
@@ -379,11 +375,14 @@ export default async function proxiesPage() {
           const second = !sc.lastOk && sc.lastError
             ? el("div", { class: "hint ellipsis", title: sc.lastError }, sc.lastError)
             : sc.lastIp ? el("div", { class: "mono ip-chip", title: "Exit IP of the last working check" }, sc.lastIp) : null;
-          return el("div", { class: "last" }, el("div", null, sc.lastOk ? badge("OK", "ok") : badge("Failed", "bad"), " ", el("span", { class: "hint", title: fmtTime(sc.lastChecked) }, ago(sc.lastChecked))), second);
+          return el("div", { class: "last" }, el("div", { class: "last-top" }, sc.lastOk ? badge("OK", "ok") : badge("Failed", "bad"), el("span", { class: "hint", title: fmtTime(sc.lastChecked) }, ago(sc.lastChecked))), second);
         },
       },
     ];
-    if (showOwner()) cols.push({ label: "Owner", class: "c-owner", render: (r) => el("div", { class: "owner" }, el("span", { class: "owner-avatar", "aria-hidden": "true" }, (r.ownerName || "?")[0].toUpperCase()), ownerCell(r)) });
+    if (showOwner()) cols.push({ label: "Owner", class: "c-owner", render: (r) => {
+      const by = r.createdBy && r.createdBy !== r.ownerId && r.createdByName ? `added by ${r.createdByName}` : "";
+      return el("div", { class: "owner", title: by ? `${r.ownerName} · ${by}` : r.ownerName }, el("span", { class: "owner-avatar", "aria-hidden": "true" }, (r.ownerName || "?")[0].toUpperCase()), el("span", { class: "ellipsis" }, r.ownerName));
+    } });
     cols.push({
       label: "",
       class: "actions",
