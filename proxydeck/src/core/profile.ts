@@ -1,6 +1,14 @@
 import type { ProxyProfile } from "./types";
 
-/** Name shown everywhere: the user's name, else the username, else host:port. */
+/**
+ * Name shown everywhere (popup, options page, floating menu): the user's name, else the
+ * username, else host:port. A name that only repeats the server ("p.webshare.io:80",
+ * what older bulk imports stored) counts as no name, so a list of proxies on one
+ * gateway shows their usernames instead of the same text many times.
+ */
 export function displayName(p: Pick<ProxyProfile, "name" | "usernameTemplate" | "host" | "port">): string {
-  return p.name.trim() || p.usernameTemplate.trim() || `${p.host}:${p.port}`;
+  const name = p.name.trim();
+  const server = `${p.host}:${p.port}`;
+  const plain = !name || name.toLowerCase() === server.toLowerCase() || name.toLowerCase() === p.host.toLowerCase();
+  return (plain ? "" : name) || p.usernameTemplate.trim() || name || server;
 }

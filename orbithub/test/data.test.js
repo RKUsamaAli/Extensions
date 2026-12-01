@@ -120,7 +120,7 @@ test('proxies: password encrypted, kept when omitted on update, owner rules', ()
     assert.equal(codeOf(() => s.proxies.update(sara, p.id, { host: 'x', port: 1 })), 'not_found');
     assert.equal(s.proxies.list(scopeFor(sara)).length, 0);
     assert.equal(s.proxies.list(scopeFor(admin, 'all')).length, 1);
-    assert.equal(s.proxies.bulkCreate(ali, [{ host: 'a', port: 1 }, { host: 'b', port: 2 }]).length, 2);
+    assert.equal(s.proxies.bulkCreate(ali, [{ host: 'a', port: 1 }, { host: 'b', port: 2 }]).items.length, 2);
     s.proxies.remove(admin, p.id);
     assert.equal(s.proxies.count(scopeFor(ali)), 2);
 });

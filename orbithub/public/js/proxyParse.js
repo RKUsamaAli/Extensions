@@ -46,7 +46,7 @@ export function parseProxyLine(line, defaultScheme = "http") {
   if (!host) throw new Error("Missing host");
   if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error("Port must be 1–65535");
   return {
-    name: `${host}:${p}`,
+    name: "", // the server names it: username, a series (Spain {n}) or host:port
     scheme,
     host,
     port: p,

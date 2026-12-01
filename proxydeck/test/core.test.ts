@@ -152,3 +152,13 @@ describe("byBestScore", () => {
     expect(list.sort(_byBest(scores, (p) => p.n)).map((p) => p.id)).toEqual(["d", "b", "a", "c"]);
   });
 });
+
+describe("displayName", () => {
+  const p = (name: string, user = "") => ({ name, usernameTemplate: user, host: "p.webshare.io", port: 80 });
+  it("prefers a real name", () => expect(displayName(p("Spain 3", "es-3"))).toBe("Spain 3"));
+  it("shows the username when the name only repeats the server", () => {
+    expect(displayName(p("p.webshare.io:80", "fcuzfskd-ES-25"))).toBe("fcuzfskd-ES-25");
+    expect(displayName(p("p.webshare.io", "fcuzfskd-ES-26"))).toBe("fcuzfskd-ES-26");
+  });
+  it("falls back to host:port", () => expect(displayName(p("", ""))).toBe("p.webshare.io:80"));
+});

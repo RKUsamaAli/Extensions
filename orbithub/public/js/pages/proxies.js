@@ -76,40 +76,105 @@ function openEditor(p, onDone) {
   });
 }
 
+const ON_EXISTING = [
+  { value: "skip", text: "Skip it (keep the one I have)" },
+  { value: "update", text: "Update its login and details (keeps name, score and history)" },
+  { value: "copy", text: "Add it again as a copy" },
+];
+const ACTION_BADGE = { add: ["New", "ok"], update: ["Update", "info"], skip: ["Skip", ""] };
+
 function openBulk(onDone) {
-  const area = el("textarea", { name: "list", rows: 12, class: "code", spellcheck: "false", testid: "proxy-bulk-text", placeholder: "1.2.3.4:8080:user:pass\nsocks5://user:pass@host:1080" });
-  area.style.minHeight = "14rem";
-  const preview = el("div", { class: "hint", testid: "proxy-bulk-preview" });
+  const area = el("textarea", { name: "list", rows: 10, class: "code", spellcheck: "false", testid: "proxy-bulk-text", placeholder: "1.2.3.4:8080:user:pass\nsocks5://user:pass@host:1080" });
+  area.style.minHeight = "11rem";
   const scheme = select("scheme", SCHEMES, "http", { testid: "proxy-bulk-scheme" });
-  const update = () => {
-    const { items, errors } = parseProxyList(area.value, scheme.value);
-    preview.textContent = `${items.length} proxies ready` + (errors.length ? `, ${errors.length} lines can't be read: ` + errors.slice(0, 5).map((e) => `line ${e.line} (${e.message})`).join("; ") : "");
+  const onExisting = select("onExisting", ON_EXISTING, "skip", { testid: "proxy-bulk-existing" });
+  const namePattern = input("namePattern", "", { placeholder: "e.g. Spain {n}", testid: "proxy-bulk-name", autocomplete: "off" });
+  const summary = el("div", { class: "bulk-summary", testid: "proxy-bulk-preview" });
+  const list = el("div", { class: "bulk-preview" });
+  let seq = 0;
+  let timer = 0;
+  const ownerValue = () => {
+    const sel = document.querySelector('[data-testid=proxy-bulk-drawer] select[name=ownerId]');
+    return isAdmin() ? { ownerId: sel ? sel.value : defaultOwnerId() } : {};
   };
-  area.addEventListener("input", update);
-  scheme.addEventListener("change", update);
+  const body = () => {
+    const { items } = parseProxyList(area.value, scheme.value);
+    return { items, onExisting: onExisting.value, namePattern: namePattern.value.trim(), ...ownerValue() };
+  };
+
+  // Ask the server what will happen (it knows which proxies already exist).
+  async function refresh() {
+    const my = ++seq;
+    const { items, errors } = parseProxyList(area.value, scheme.value);
+    const bad = errors.length ? el("span", { class: "hint" }, `${errors.length} line${errors.length === 1 ? "" : "s"} can't be read: ` + errors.slice(0, 3).map((e) => `line ${e.line} (${e.message})`).join("; ")) : null;
+    if (!items.length) {
+      summary.replaceChildren(el("span", { class: "hint" }, "Paste proxies to see what will be added."), bad || "");
+      list.replaceChildren();
+      return;
+    }
+    if (items.length > 1000) { summary.replaceChildren(el("span", { class: "form-error" }, "At most 1000 proxies at once.")); return; }
+    summary.replaceChildren(el("span", { class: "hint" }, "Checking…"));
+    try {
+      const r = await post("/proxydeck/proxies/bulk/preview", body());
+      if (my !== seq) return;
+      const c = r.counts || {};
+      summary.replaceChildren(
+        badge(`${c.add || 0} new`, "ok"), " ",
+        c.update ? badge(`${c.update} to update`, "info") : "", " ",
+        c.skip ? badge(`${c.skip} skipped`) : "", " ",
+        bad || "",
+      );
+      const exists = (r.items || []).filter((i) => i.reason !== "new").length;
+      list.replaceChildren(
+        exists ? el("p", { class: "hint" }, `${exists} already in this account (same server, port and username)${(r.items || []).some((i) => i.reason === "repeat") ? " or repeated in the list" : ""}.`) : "",
+        el("div", { class: "table-wrap" }, el("table", null,
+          el("thead", null, el("tr", null, ["", "Name", "Server", "Username"].map((h) => el("th", null, h)))),
+          el("tbody", null, (r.items || []).slice(0, 200).map((i) => el("tr", { class: "bulk-" + i.action },
+            el("td", null, badge(...ACTION_BADGE[i.action]), i.reason === "exists" ? el("div", { class: "hint" }, "exists") : i.reason === "repeat" ? el("div", { class: "hint" }, "repeated") : null),
+            el("td", null, el("strong", null, i.name || "—")),
+            el("td", { class: "mono" }, `${i.host}:${i.port}`),
+            el("td", { class: "mono" }, i.usernameTemplate || "—")))))),
+        (r.items || []).length > 200 ? el("p", { class: "hint" }, `…and ${(r.items || []).length - 200} more.`) : "",
+      );
+    } catch (e) {
+      if (my === seq) summary.replaceChildren(el("span", { class: "form-error" }, e.message || "Could not check the list."));
+    }
+  }
+  const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 300); };
+  for (const n of [area, namePattern]) n.addEventListener("input", later);
+  for (const n of [scheme, onExisting]) n.addEventListener("change", refresh);
+
+  const owner = ownerField(null, "proxies");
+  if (owner) owner.addEventListener("change", refresh);
   drawer({
     title: "Bulk add proxies",
-    saveLabel: "Add all",
+    saveLabel: "Import",
+    wide: true,
     testid: "proxy-bulk-drawer",
     body: el(
       "div",
-      { class: "stack" },
+      { class: "stack wide-stack" },
       el("p", { class: "hint" }, "One proxy per line: host:port, host:port:user:pass, user:pass@host:port or scheme://user:pass@host:port. Lines starting with # are skipped."),
-      ownerField(null, "proxies"),
-      field("Type for lines without a scheme", scheme),
+      owner,
       field("Proxies", area),
-      preview,
+      el("div", { class: "form-grid" },
+        field("Name as", namePattern, { hint: "{n} becomes 1, 2, 3… after the highest number already used. Empty: the username." }),
+        field("If a proxy already exists", onExisting),
+        field("Type for lines without a scheme", scheme)),
+      el("div", { class: "bulk-head" }, el("strong", null, "Preview"), summary),
+      list,
     ),
     async onSave() {
-      const { items, errors } = parseProxyList(area.value, scheme.value);
-      if (!items.length) throw new Error(errors.length ? `No line could be read (line ${errors[0].line}: ${errors[0].message}).` : "Paste at least one proxy.");
-      if (items.length > 1000) throw new Error("At most 1000 proxies at once.");
-      const ownerSel = document.querySelector('[data-testid=proxy-bulk-drawer] select[name=ownerId]');
-      const r = await post("/proxydeck/proxies/bulk", { items, ...(isAdmin() ? { ownerId: ownerSel ? ownerSel.value : defaultOwnerId() } : {}) });
-      toast(`Added ${(r.items || []).length} proxies.` + (errors.length ? ` ${errors.length} lines skipped.` : ""), "ok");
+      const b = body();
+      if (!b.items.length) throw new Error("Paste at least one proxy.");
+      if (b.items.length > 1000) throw new Error("At most 1000 proxies at once.");
+      const r = await post("/proxydeck/proxies/bulk", b);
+      const parts = [`${r.added || 0} added`, r.updated ? `${r.updated} updated` : "", r.skipped ? `${r.skipped} skipped` : ""].filter(Boolean);
+      toast(parts.join(", ") + ".", "ok");
       onDone();
     },
   });
+  refresh();
 }
 
 const BAND = { good: ["Good", "ok"], fair: ["Fair", "warn"], poor: ["Poor", "bad"], none: ["Not checked", ""] };
@@ -171,45 +236,6 @@ function sparkline(results) {
     bars.append(b);
   }
   return bars;
-}
-
-function openHistory(p, results) {
-  const sc = scoreOf(results);
-  const rows = results.slice().reverse();
-  const stat = (label, value, testid) => el("div", { class: "stat-mini", testid }, el("span", { class: "hint" }, label), el("b", null, value));
-  drawer({
-    title: `Check history · ${p.name}`,
-    saveLabel: "Done",
-    wide: true,
-    testid: "proxy-history",
-    body: el(
-      "div",
-      { class: "stack wide-stack" },
-      el(
-        "div",
-        { class: "stat-row" },
-        stat("Score", sc.value === null ? "—" : `${sc.value} / 100`, "history-score"),
-        stat(`Success (last ${sc.samples})`, sc.samples ? `${sc.okCount}/${sc.samples} · ${pct(sc.reliability)}` : "—", "history-success"),
-        stat("Median speed", sc.medianMs === null ? "—" : sc.medianMs + " ms", "history-speed"),
-        stat("Exit IP", sc.lastIp || "—", "history-ip"),
-      ),
-      results.length ? sparkline(results) : null,
-      el("p", { class: "hint" }, `Score: ${SCORE_WINDOW} latest checks — 70 points for how often it works, 30 for speed (0.3 s or faster = full, 3 s or slower = none), minus 15 if the latest check failed. The server keeps the last 50 checks.`),
-      table(
-        [
-          { label: "Time", render: (r) => fmtTime(r.t) },
-          { label: "Result", render: (r) => (r.ok ? badge("OK", "ok") : badge("Failed", "bad")) },
-          { label: "Response", render: (r) => (typeof r.ms === "number" ? r.ms + " ms" : "") },
-          { label: "Exit IP", render: (r) => (r.ip ? el("span", { class: "mono" }, r.ip) : "") },
-          { label: "Error", render: (r) => r.error, class: "wrap" },
-          { label: "Source", render: (r) => r.source },
-        ],
-        rows,
-        { testid: "history-table", empty: "No checks yet. Run Test in the ProxyDeck extension." },
-      ),
-    ),
-    onSave: () => {},
-  });
 }
 
 const FILTERS = [
@@ -309,12 +335,7 @@ export default async function proxiesPage() {
     el("button", { type: "button", class: "btn link", testid: "bulk-clear", onclick: () => { selected.clear(); syncChecks(); } }, "Clear"),
   );
 
-  async function showHistory(r) {
-    try {
-      const c = await get("/proxydeck/checks" + qs({ owner: ownerParam(), proxyId: r.id }));
-      openHistory(r, (c.stats && c.stats[r.id] && c.stats[r.id].results) || []);
-    } catch (e) { toastError(e); }
-  }
+
 
   const columns = () => {
     const head = el("input", { type: "checkbox", "aria-label": "Select the loaded proxies", dataset: { selectPage: "1" }, testid: "proxies-select-page" });
@@ -354,19 +375,6 @@ export default async function proxiesPage() {
       { label: "Proxy", class: "c-proxy", render: (r) => proxyIdentity(r) },
       { label: "Score", class: "c-score", render: (r) => scoreRing(r.score) },
       {
-        label: "Health",
-        class: "c-health",
-        render: (r) => {
-          const sc = r.score;
-          if (!sc.samples) return el("span", { class: "hint" }, "No checks yet");
-          const meter = el("span", { class: "meter " + (sc.reliability >= 0.8 ? "ok" : sc.reliability >= 0.5 ? "warn" : "bad") }, el("span", { class: "meter-fill" }));
-          meter.firstChild.style.width = Math.round(sc.reliability * 100) + "%";
-          return el("div", { class: "health", title: `${sc.okCount} of the last ${sc.samples} checks worked` },
-            el("div", { class: "health-top" }, el("strong", null, pct(sc.reliability)), el("span", { class: "hint" }, `${sc.okCount}/${sc.samples}`), sc.medianMs === null ? null : el("span", { class: "speed" }, sc.medianMs + " ms")),
-            el("div", { class: "health-bar" }, meter, r.recent && r.recent.length ? sparkline(r.recent) : null));
-        },
-      },
-      {
         label: "Last check",
         class: "c-last",
         render: ({ score: sc }) => {
@@ -379,10 +387,6 @@ export default async function proxiesPage() {
         },
       },
     ];
-    if (showOwner()) cols.push({ label: "Owner", class: "c-owner", render: (r) => {
-      const by = r.createdBy && r.createdBy !== r.ownerId && r.createdByName ? `added by ${r.createdByName}` : "";
-      return el("div", { class: "owner", title: by ? `${r.ownerName} · ${by}` : r.ownerName }, el("span", { class: "owner-avatar", "aria-hidden": "true" }, (r.ownerName || "?")[0].toUpperCase()), el("span", { class: "ellipsis" }, r.ownerName));
-    } });
     cols.push({
       label: "",
       class: "actions",
@@ -391,7 +395,7 @@ export default async function proxiesPage() {
           "span",
           { class: "icon-actions" },
           iconBtn("check", "Check this proxy from the server now", "row-check", () => checkNow([r.id])),
-          iconBtn("history", "Check history", "row-history", () => showHistory(r)),
+          iconBtn("history", "Details and check history", "row-history", () => selectProxy(r)),
           iconBtn("edit", "Edit", "row-edit", () => openEditor(r, load)),
           iconBtn("delete", "Delete", "row-delete", async () => {
             if (!(await confirmDialog(`Delete the proxy "${r.name}"?`))) return;
@@ -429,14 +433,116 @@ export default async function proxiesPage() {
       },
     });
     list.classList.add("proxy-list");
-    if (showOwner()) list.classList.add("with-owner");
     listBox.append(list);
   }
+
+  // ---------- details panel (right) ----------
+  let selectedId = null;
+  let detailSeq = 0;
+  const markSelected = () => {
+    listBox.querySelectorAll("tr[data-testid=row]").forEach((tr) => {
+      const cb = tr.querySelector("[data-proxy-id]");
+      tr.classList.toggle("selected", !!cb && cb.dataset.proxyId === selectedId);
+    });
+  };
+  new MutationObserver(markSelected).observe(listBox, { childList: true, subtree: true });
+  // Click anywhere on a row (except its controls) to open its details.
+  listBox.addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-testid=row]");
+    if (!tr || e.target.closest("button, input, a, label")) return;
+    const cb = tr.querySelector("[data-proxy-id]");
+    const r = cb && loadedRows.find((x) => x.id === cb.dataset.proxyId);
+    if (r) selectProxy(r);
+  });
+
+  async function selectProxy(r) {
+    selectedId = r.id;
+    markSelected();
+    const my = ++detailSeq;
+    detail.classList.add("open");
+    detail.replaceChildren(el("div", { class: "detail-loading" }, el("span", { class: "spinner" }), " Loading…"));
+    try {
+      const c = await get("/proxydeck/checks" + qs({ owner: ownerParam(), proxyId: r.id }));
+      if (my !== detailSeq) return;
+      renderDetail(r, (c.stats && c.stats[r.id] && c.stats[r.id].results) || []);
+    } catch (e) {
+      if (my === detailSeq) detail.replaceChildren(el("p", { class: "form-error" }, e.message || "Could not load the details."));
+    }
+  }
+
+  function closeDetail() {
+    selectedId = null;
+    detail.classList.remove("open");
+    detail.replaceChildren(detailEmpty());
+    markSelected();
+  }
+
+  function renderDetail(r, results) {
+    const sc = scoreOf(results);
+    const band = scoreBand(sc.value);
+    const server = `${r.host}:${r.port}`;
+    const ident = proxyIdentity(r);
+    const title = ident.querySelector("strong").textContent;
+    const ips = [...new Set(results.filter((x) => x.ip).map((x) => x.ip).reverse())];
+    const stat = (label, value) => el("div", { class: "d-stat" }, el("span", { class: "hint" }, label), el("b", null, value));
+    const row = (k, v) => (v ? el("div", { class: "d-row" }, el("span", { class: "hint" }, k), el("span", { class: "mono" }, v)) : null);
+    // replaceChildren() would print null as text: drop the parts that don't apply.
+    detail.replaceChildren(...[
+      el("div", { class: "d-head" },
+        el("div", { class: "d-title" },
+          el("span", { class: "chip" }, String(r.scheme || "http").toUpperCase()),
+          el("h2", { testid: "detail-title" }, title)),
+        el("button", { type: "button", class: "icon-btn sm", "aria-label": "Close details", title: "Close", testid: "detail-close", onclick: closeDetail }, "✕")),
+      el("div", { class: "mono hint d-server" }, server),
+      el("div", { class: "d-score" },
+        scoreRing(sc),
+        el("div", null,
+          el("strong", null, band === "none" ? "Not checked yet" : `${BAND[band][0]} · ${sc.value}/100`),
+          el("div", { class: "hint" }, r.enabled ? "On: sent to ProxyDeck" : "Off: hidden from ProxyDeck"))),
+      el("div", { class: "d-stats" },
+        stat("Success", sc.samples ? `${pct(sc.reliability)} (${sc.okCount}/${sc.samples})` : "—"),
+        stat("Median speed", sc.medianMs === null ? "—" : sc.medianMs + " ms"),
+        stat("Last check", sc.samples ? ago(sc.lastChecked) : "—"),
+        stat("Exit IP", sc.lastIp || "—")),
+      results.length ? el("div", { class: "d-spark" }, sparkline(results)) : null,
+      el("div", { class: "d-actions" },
+        el("button", { type: "button", class: "btn small primary", testid: "detail-check", onclick: async () => { await checkNow([r.id]); selectProxy(loadedRows.find((x) => x.id === r.id) || r); } }, "Check now"),
+        el("button", { type: "button", class: "btn small", testid: "detail-edit", onclick: () => openEditor(r, load) }, "Edit"),
+        el("button", { type: "button", class: "btn small danger", testid: "detail-delete", onclick: async () => {
+          if (!(await confirmDialog(`Delete the proxy "${title}"?`))) return;
+          try { await del("/proxydeck/proxies/" + encodeURIComponent(r.id)); toast("Proxy deleted.", "ok"); closeDetail(); load(); } catch (e) { toastError(e); }
+        } }, "Delete")),
+      el("h3", null, "Login"),
+      el("div", { class: "d-rows" },
+        row("Username", r.usernameTemplate),
+        row("Sessions", r.usernameTemplate && r.usernameTemplate.includes("{session}") ? `${r.sessionStart}–${r.sessionEnd}` : ""),
+        row("Location", [r.country, r.city].filter(Boolean).join(" · ").toUpperCase()),
+        row("Owner", r.ownerName + (r.createdByName && r.createdBy !== r.ownerId ? ` (added by ${r.createdByName})` : "")),
+        row("Name", r.name !== title ? r.name : "")),
+      ips.length ? el("h3", null, `Exit IPs seen (${ips.length})`) : null,
+      ips.length ? el("div", { class: "d-ips" }, ips.slice(0, 12).map((ip) => el("span", { class: "ip-chip mono" }, ip))) : null,
+      el("h3", null, "Recent checks"),
+      results.length
+        ? el("ol", { class: "d-checks", testid: "detail-checks" }, results.slice().reverse().slice(0, 20).map((x) =>
+          el("li", null,
+            x.ok ? badge("OK", "ok") : badge("Failed", "bad"),
+            el("span", { class: "hint", title: fmtTime(x.t) }, ago(x.t)),
+            el("span", { class: "d-check-info" }, x.ok ? [typeof x.ms === "number" ? x.ms + " ms" : "", x.ip || ""].filter(Boolean).join(" · ") : x.error || ""),
+            el("span", { class: "hint" }, x.source))))
+        : el("p", { class: "hint" }, "No checks yet. Use Check now, or Test in the ProxyDeck extension."),
+    ].filter(Boolean));
+  }
+
 
   let searchTimer = 0;
   search.addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => load(), 250); });
   filter.addEventListener("change", () => load());
   sortSel.addEventListener("change", () => load());
+  const detailEmpty = () => el("div", { class: "detail-empty" },
+    el("div", { class: "detail-empty-ico", "aria-hidden": "true" }, "⇠"),
+    el("strong", null, "Pick a proxy"),
+    el("p", { class: "hint" }, "Click a proxy in the list to see its score, check history, exit IPs and login here."));
+  const detail = el("aside", { class: "px-detail", testid: "proxy-detail", "aria-label": "Proxy details" }, detailEmpty());
   root.append(
     pageHead(
       "ProxyDeck proxies",
@@ -445,11 +551,12 @@ export default async function proxiesPage() {
       el("button", { type: "button", class: "btn", testid: "proxy-bulk", onclick: () => openBulk(load) }, "Bulk add"),
       el("button", { type: "button", class: "btn primary", testid: "proxy-add", onclick: () => openEditor(null, load) }, "Add proxy"),
     ),
-    summary,
-    el("div", { class: "toolbar" }, search, filter, sortSel),
-    bar,
-    listBox,
-    countLine,
+    el("div", { class: "px-split" },
+      el("aside", { class: "px-rail", "aria-label": "Filters and totals" },
+        el("div", { class: "rail-card" }, el("h3", null, "Find"), search, filter, sortSel),
+        summary),
+      el("section", { class: "px-main" }, bar, listBox, countLine),
+      detail),
   );
   load();
   return root;

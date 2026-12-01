@@ -95,9 +95,30 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
         return shape(get(insert(ownerId, value, actor)));
     }
 
-    function bulkCreate(actor, items, ownerIdInput) {
+    const dupKey = (v) => `${String(v.host).toLowerCase()}|${v.port}|${v.usernameTemplate}`;
+    const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    /** "Spain {n}" (or "Spain", which becomes "Spain {n}") -> { pattern, re } or null. */
+    function seriesOf(namePattern) {
+        let pattern = str(namePattern, 120);
+        if (!pattern) return null;
+        if (!pattern.includes('{n}')) pattern += ' {n}';
+        const [before, ...rest] = pattern.split('{n}');
+        return { pattern, re: new RegExp(`^${escapeRe(before)}(\\d+)${escapeRe(rest.join('{n}'))}$`, 'i') };
+    }
+
+    /**
+     * What a bulk import will do, line by line, without saving anything.
+     *   onExisting  'skip' | 'update' | 'copy' – for a proxy that already exists for this owner
+     *               (same host, port and username). Default 'copy' = add everything (old behaviour).
+     *   namePattern 'Spain {n}' names new proxies Spain 1, Spain 2 … after the highest number in use.
+     *               Empty: the name given on the line, else the username, else host:port.
+     * -> { ownerId, plan: [{ action: 'add'|'update'|'skip', reason, existingId, existingName, value }], counts }
+     */
+    function planBulk(actor, items, ownerIdInput, { onExisting = 'copy', namePattern = '' } = {}) {
         if (!Array.isArray(items)) throw E.badRequest('items must be an array');
         if (items.length > MAX_BULK) throw E.badRequest(`At most ${MAX_BULK} items per request.`);
+        if (!['skip', 'update', 'copy'].includes(onExisting)) throw E.validation({ onExisting: 'Choose skip, update or copy.' });
         const ownerId = ownerForCreate(actor, ownerIdInput, users);
         const fields = {};
         const values = items.map((it, i) => {
@@ -106,8 +127,87 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
             return r.value;
         });
         if (Object.keys(fields).length) throw E.validation(fields);
-        const ids = db.transaction(() => values.map((v) => insert(ownerId, v, actor)))();
-        return ids.map((id) => shape(get(id)));
+
+        const mine = db.prepare('SELECT id, name, host, port, username_template FROM proxies WHERE owner_id = ?').all(ownerId);
+        const existing = new Map(mine.map((r) => [dupKey({ host: r.host, port: r.port, usernameTemplate: r.username_template }), r]));
+        const series = seriesOf(namePattern);
+        let next = 1;
+        if (series) {
+            for (const r of mine) {
+                const m = series.re.exec(r.name || '');
+                if (m) next = Math.max(next, Number(m[1]) + 1);
+            }
+        }
+        const seen = new Set();
+        const plan = values.map((v) => {
+            const key = dupKey(v);
+            const found = existing.get(key) || null;
+            const repeat = seen.has(key);
+            seen.add(key);
+            let action = 'add';
+            let reason = 'new';
+            if (repeat) {
+                // The same line twice in one paste: only the first one counts.
+                reason = 'repeat';
+                action = onExisting === 'copy' ? 'add' : 'skip';
+            } else if (found) {
+                reason = 'exists';
+                action = onExisting === 'copy' ? 'add' : onExisting;
+            }
+            const value = { ...v };
+            if (action === 'add') {
+                const server = `${v.host}:${v.port}`;
+                if (series) value.name = series.pattern.split('{n}').join(String(next++));
+                else if (!v.name || v.name === server) value.name = v.usernameTemplate || server;
+            }
+            return { action, reason, existingId: found ? found.id : null, existingName: found ? found.name : null, value };
+        });
+        const counts = { add: 0, update: 0, skip: 0 };
+        for (const p of plan) counts[p.action]++;
+        return { ownerId, plan, counts };
+    }
+
+    /** Preview for the panel: the plan without passwords. */
+    function previewBulk(actor, items, ownerIdInput, opts) {
+        const { plan, counts } = planBulk(actor, items, ownerIdInput, opts);
+        return {
+            counts,
+            items: plan.map((p) => ({
+                action: p.action,
+                reason: p.reason,
+                existingId: p.existingId,
+                existingName: p.existingName,
+                name: p.action === 'add' ? p.value.name : p.existingName || '',
+                scheme: p.value.scheme,
+                host: p.value.host,
+                port: p.value.port,
+                usernameTemplate: p.value.usernameTemplate,
+                country: p.value.country
+            }))
+        };
+    }
+
+    /** Saves a bulk import (see planBulk). -> { items (added + updated), added, updated, skipped } */
+    function bulkCreate(actor, items, ownerIdInput, opts) {
+        const { ownerId, plan, counts } = planBulk(actor, items, ownerIdInput, opts);
+        const t = clock.now();
+        const ids = db.transaction(() => {
+            const out = [];
+            for (const p of plan) {
+                if (p.action === 'add') out.push(insert(ownerId, p.value, actor));
+                else if (p.action === 'update') {
+                    const v = p.value;
+                    const row = get(p.existingId);
+                    // New login and details; name, on/off and check history stay.
+                    db.prepare(
+                        `UPDATE proxies SET scheme = ?, password_enc = ?, country = ?, city = ?, updated_at = ?, updated_by = ? WHERE id = ?`
+                    ).run(v.scheme, v.password === undefined ? row.password_enc : cipher.encrypt(v.password), v.country || row.country, v.city || row.city, t, actor.id, p.existingId);
+                    out.push(p.existingId);
+                }
+            }
+            return out;
+        })();
+        return { items: ids.map((id) => shape(get(id))), added: counts.add, updated: counts.update, skipped: counts.skip };
     }
 
     function update(actor, id, body) {
@@ -382,7 +482,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
         return db.prepare('DELETE FROM rs_logs WHERE owner_id = ?').run(actor.id).changes;
     }
 
-    return { list, page, get, create, bulkCreate, update, remove, count, addChecks, stats, bulkAction, serverCheck, addLogs, listLogs, clearLogs };
+    return { list, page, get, create, bulkCreate, previewBulk, update, remove, count, addChecks, stats, bulkAction, serverCheck, addLogs, listLogs, clearLogs };
 }
 
 module.exports = { createProxies, normalizeProxy, SCHEMES };

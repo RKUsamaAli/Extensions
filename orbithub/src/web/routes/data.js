@@ -125,7 +125,13 @@ function dataRoutes(services) {
         res.json({ results: await proxies.serverCheck(req.actor, (req.body || {}).ids) });
     });
     rs.post('/proxies', proxiesPanelOnly, (req, res) => res.status(201).json({ item: proxies.create(req.actor, req.body || {}) }));
-    rs.post('/proxies/bulk', proxiesPanelOnly, (req, res) => res.status(201).json({ items: proxies.bulkCreate(req.actor, items(req), req.body && req.body.ownerId) }));
+    // Bulk import. onExisting: skip | update | copy (default copy = add all); namePattern: 'Spain {n}'.
+    const bulkOpts = (req) => {
+        const b = req.body || {};
+        return { onExisting: b.onExisting === undefined ? 'copy' : String(b.onExisting), namePattern: b.namePattern || '' };
+    };
+    rs.post('/proxies/bulk/preview', proxiesPanelOnly, (req, res) => res.json(proxies.previewBulk(req.actor, items(req), req.body && req.body.ownerId, bulkOpts(req))));
+    rs.post('/proxies/bulk', proxiesPanelOnly, (req, res) => res.status(201).json(proxies.bulkCreate(req.actor, items(req), req.body && req.body.ownerId, bulkOpts(req))));
     rs.put('/proxies/:id', proxiesPanelOnly, (req, res) => res.json({ item: proxies.update(req.actor, req.params.id, req.body || {}) }));
     rs.delete('/proxies/:id', proxiesPanelOnly, (req, res) => {
         proxies.remove(req.actor, req.params.id);
