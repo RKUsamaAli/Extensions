@@ -826,3 +826,18 @@ th:last-child, td:last-child { padding-right: 1rem; }
 @media (max-width: 1100px) {
   .px-main .proxy-list tbody tr { grid-template-areas: "pick status proxy proxy score" "last last last actions actions"; }
 }
+
+/* Details only after a proxy is picked; no header row above the list */
+.px-split { grid-template-columns: 15rem minmax(0, 1fr); }
+.px-split.has-detail { grid-template-columns: 15rem minmax(0, 1fr) 23rem; }
+.px-split:not(.has-detail) .px-detail { display: none; }
+.proxy-list thead { display: none; }
+.px-split:not(.has-detail) .px-main .proxy-list { --pl-cols: 1.5rem 4rem minmax(14rem, 1.6fr) 2.75rem minmax(9rem, 0.8fr) 8.75rem; }
+.list-tools { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-height: 2.25rem; margin: 0 0 0.5rem; padding: 0 0.25rem; }
+.select-all { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; font-size: 0.8125rem; cursor: pointer; padding: 0.25rem 0.75rem 0.25rem 0.5rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); }
+.select-all:hover { border-color: var(--border-strong); }
+.select-all input { margin: 0; }
+@media (max-width: 1280px) {
+  .px-split, .px-split.has-detail { grid-template-columns: minmax(0, 1fr); }
+  .px-split:not(.has-detail) .px-detail { display: flex; } /* stays in place, slid out of view */
+}

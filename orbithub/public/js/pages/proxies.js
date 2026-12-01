@@ -264,6 +264,7 @@ export default async function proxiesPage() {
   const sortSel = el("select", { "aria-label": "Sort by", testid: "proxies-sort" }, SORTS.map(([v, t]) => el("option", { value: v }, "Sort: " + t)));
   const summary = el("div", { class: "grid summary-grid", testid: "proxies-summary" });
   const countLine = el("p", { class: "hint list-foot", testid: "proxies-count" });
+  const countTop = el("span", { class: "hint", testid: "proxies-count-top" });
   const listBox = el("div");
 
   /** Tiles: always the whole list (server summary), whatever the search or filter. */
@@ -292,9 +293,10 @@ export default async function proxiesPage() {
     syncChecks();
   } });
   const progress = el("span", { class: "hint", testid: "proxies-progress" });
+  const selectAllSlot = el("div", { class: "select-all-slot" });
   const syncChecks = () => {
     for (const cb of listBox.querySelectorAll("input[data-proxy-id]")) cb.checked = selected.has(cb.dataset.proxyId);
-    const head = listBox.querySelector("input[data-select-page]");
+    const head = selectAllSlot.querySelector("input[data-select-page]");
     if (head) {
       const onPage = loadedRows.filter((r) => selected.has(r.id)).length;
       head.checked = loadedRows.length > 0 && onPage === loadedRows.length;
@@ -343,9 +345,11 @@ export default async function proxiesPage() {
       for (const r of loadedRows) head.checked ? selected.add(r.id) : selected.delete(r.id);
       syncChecks();
     });
+    // The list has no header row: "Select all" sits in the bar above the list.
+    selectAllSlot.replaceChildren(el("label", { class: "check select-all" }, head, "Select all"));
     const cols = [
       {
-        label: head,
+        label: "",
         class: "pick",
         render: (r) => {
           const cb = el("input", { type: "checkbox", "aria-label": "Select " + r.name, dataset: { proxyId: r.id }, testid: "row-select" });
@@ -429,6 +433,7 @@ export default async function proxiesPage() {
         return { items: r.items || [], next: r.nextOffset, total: r.total };
       },
       onPage: ({ loaded, total }) => {
+        countTop.textContent = total === undefined ? `${loaded} proxies` : `${total} prox${total === 1 ? "y" : "ies"}${term || filter.value ? " match" : ""}`;
         countLine.textContent = `Showing ${loaded} of ${total}${total !== undefined && (term || filter.value) ? " matching" : ""} proxies. Scores come from checks in ProxyDeck (Test / Test all, and while a proxy is in use) and from Check now here, which tests from the server. Switched-off proxies are hidden from ProxyDeck.`;
       },
     });
@@ -458,6 +463,7 @@ export default async function proxiesPage() {
   async function selectProxy(r) {
     selectedId = r.id;
     markSelected();
+    split.classList.add("has-detail");
     const my = ++detailSeq;
     detail.classList.add("open");
     detail.replaceChildren(el("div", { class: "detail-loading" }, el("span", { class: "spinner" }), " Loading…"));
@@ -472,6 +478,7 @@ export default async function proxiesPage() {
 
   function closeDetail() {
     selectedId = null;
+    split.classList.remove("has-detail");
     detail.classList.remove("open");
     detail.replaceChildren(detailEmpty());
     markSelected();
@@ -543,6 +550,13 @@ export default async function proxiesPage() {
     el("strong", null, "Pick a proxy"),
     el("p", { class: "hint" }, "Click a proxy in the list to see its score, check history, exit IPs and login here."));
   const detail = el("aside", { class: "px-detail", testid: "proxy-detail", "aria-label": "Proxy details" }, detailEmpty());
+  const listTools = el("div", { class: "list-tools" }, selectAllSlot, countTop);
+  const split = el("div", { class: "px-split" },
+      el("aside", { class: "px-rail", "aria-label": "Filters and totals" },
+        el("div", { class: "rail-card" }, el("h3", null, "Find"), search, filter, sortSel),
+        summary),
+      el("section", { class: "px-main" }, listTools, bar, listBox, countLine),
+      detail);
   root.append(
     pageHead(
       "ProxyDeck proxies",
@@ -551,12 +565,7 @@ export default async function proxiesPage() {
       el("button", { type: "button", class: "btn", testid: "proxy-bulk", onclick: () => openBulk(load) }, "Bulk add"),
       el("button", { type: "button", class: "btn primary", testid: "proxy-add", onclick: () => openEditor(null, load) }, "Add proxy"),
     ),
-    el("div", { class: "px-split" },
-      el("aside", { class: "px-rail", "aria-label": "Filters and totals" },
-        el("div", { class: "rail-card" }, el("h3", null, "Find"), search, filter, sortSel),
-        summary),
-      el("section", { class: "px-main" }, bar, listBox, countLine),
-      detail),
+    split,
   );
   load();
   return root;
