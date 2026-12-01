@@ -1,0 +1,100 @@
+body { width: 340px; padding: 14px; display: grid; gap: 12px; }
+.top { gap: 10px; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border); font-size: 12px; font-weight: 600; color: var(--muted);
+  max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
+.pill.warn { color: var(--warn); }
+.pill.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+.notice { margin: 0; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent); color: var(--bad); background: var(--bad-soft); }
+.notice p { margin: 0; }
+.notice .help { margin-top: 8px; color: var(--text); font-size: 12px; }
+.notice button { margin-top: 8px; width: 100%; }
+
+.empty { display: grid; justify-items: center; text-align: center; gap: 6px; padding: 20px 16px; }
+.empty img { border-radius: 11px; margin-bottom: 4px; }
+.empty h2, .empty p { margin: 0; }
+.empty button { margin-top: 8px; }
+
+#main { display: grid; gap: 10px; }
+
+/* Power card */
+.hero {
+  display: flex; gap: 14px; align-items: center; padding: 14px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
+  transition: background .2s, color .2s, border-color .2s;
+}
+.hero[data-state="connected"], .hero[data-state="connecting"] {
+  background: linear-gradient(135deg, var(--brand-a), var(--brand-b)); border-color: transparent; color: #fff;
+}
+.hero[data-state="bad"] { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
+.power { margin: 0; flex: none; cursor: pointer; position: relative; }
+.power input { position: absolute; opacity: 0; width: 0; height: 0; }
+.power-btn {
+  width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface-2); color: var(--muted); border: 2px solid var(--border-strong);
+  transition: transform .12s, background .2s, color .2s, box-shadow .2s;
+}
+.power:hover .power-btn { transform: scale(1.04); }
+.power input:checked + .power-btn {
+  background: #fff; color: var(--brand-b); border-color: rgba(255, 255, 255, .7);
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, .18);
+}
+/* On, but not connected (error, login failed, blocked): red ring instead of white. */
+.hero[data-state="bad"] .power input:checked + .power-btn {
+  background: var(--bad-soft); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 55%, transparent); box-shadow: none;
+}
+.power input:focus-visible + .power-btn { outline: 2px solid var(--accent); outline-offset: 3px; }
+.power input:disabled + .power-btn { opacity: .55; cursor: default; transform: none; }
+.hero[data-state="connecting"] .power-btn { animation: pd-pulse 1.2s ease-in-out infinite; }
+@keyframes pd-pulse { 50% { box-shadow: 0 0 0 10px rgba(255, 255, 255, .08); } }
+@media (prefers-reduced-motion: reduce) { .hero[data-state="connecting"] .power-btn { animation: none; } }
+.hero .spinner { border-color: rgba(255, 255, 255, .35); border-top-color: #fff; }
+.hero[data-state="off"] .spinner, .hero[data-state="bad"] .spinner { border-color: color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); }
+.hero-text { min-width: 0; display: grid; gap: 1px; }
+#statusText { font-size: 16px; }
+.active-name, .ip, .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.active-name { font-weight: 600; }
+.ip { font-size: 12px; }
+.detail { font-size: 11.5px; opacity: .8; }
+.hero[data-state="off"] .detail, .hero[data-state="bad"] .detail { color: var(--muted); opacity: 1; }
+
+.actions button { flex: 1; }
+
+/* Proxy list */
+.list-head h2 { margin: 2px 0 0; font-size: 13px; }
+.list-head .muted { font-weight: 500; }
+.plist {
+  display: grid; gap: 4px; max-height: 236px; overflow-y: auto; padding: 4px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.pitem {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 8px 10px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; font-weight: 500;
+}
+.pitem:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; }
+.pitem .radio { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--border-strong); flex: none; display: grid; place-items: center; }
+.pitem[aria-checked="true"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.pitem[aria-checked="true"] .radio { border-color: var(--accent); }
+.pitem[aria-checked="true"] .radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.pitem .pname { display: grid; min-width: 0; flex: 1; }
+.pitem .pname strong, .pitem .pname span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pitem .pname strong { font-weight: 600; }
+.pitem .pname span { font-size: 11.5px; color: var(--muted); font-weight: 400; }
+
+.setting { color: var(--text); font-size: 13px; cursor: pointer; margin: 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+footer { font-size: 12.5px; padding: 0 2px; }
+.account { padding-top: 10px; border-top: 1px solid var(--border); font-size: 12.5px; }
+
+/* Loading skeleton (first open after a restart / sign-in) */
+.loading-state { display: flex; flex-direction: column; gap: 8px; }
+.loading-state .sk { display: block; border-radius: var(--radius); background: linear-gradient(90deg, rgba(127,127,127,.12) 25%, rgba(127,127,127,.22) 40%, rgba(127,127,127,.12) 60%); background-size: 300% 100%; animation: sk 1.2s ease-in-out infinite; }
+.loading-state .sk-hero { height: 86px; border-radius: 14px; }
+.loading-state .sk-row { height: 38px; }
+.loading-state p { gap: 6px; margin: 2px 0 0; }
+@keyframes sk { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .loading-state .sk { animation: none; } }

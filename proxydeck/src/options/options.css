@@ -1,0 +1,64 @@
+.page-head { gap: 12px; padding-bottom: 4px; }
+.page-head .brand-logo { width: 40px; height: 40px; border-radius: 10px; }
+.page-head h1 { font-size: 20px; }
+.page-head .sub { font-size: 13px; }
+main { max-width: 880px; margin: 0 auto; padding: 28px 16px 56px; display: grid; gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow); }
+#signinCard { max-width: 380px; width: 100%; justify-self: center; padding: 22px; }
+.card > h2, .card > .row > h2 { font-size: 15px; }
+p.card { margin: 0; }
+.error.card { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+.warn.card { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.wrap { flex-wrap: wrap; }
+select.auto { width: auto; }
+label.inline { margin: 0; }
+.setting { display: flex; gap: 16px; align-items: center; color: var(--text); font-size: 13px; cursor: pointer; margin: 0; }
+#search { margin: 10px 0; }
+
+/* proxy list */
+#list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+#list li {
+  display: flex; gap: 12px; align-items: center; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; transition: border-color .12s, background .12s;
+}
+#list li:hover { border-color: var(--border-strong); }
+#list li.connected { border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); background: var(--ok-soft); }
+#list li.connecting { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
+#list .main { flex: 1; min-width: 0; }
+#list .title { display: flex; gap: 8px; align-items: center; }
+#list .title strong, #list .addr, #list .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#list .addr, #list .meta { font-size: 12px; }
+#list .actions { display: flex; gap: 6px; flex: none; }
+#list .actions button { padding: 4px 8px; font-size: 12px; }
+.badge { font-size: 11px; font-weight: 600; color: var(--ok); background: var(--ok-soft); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.badge.idle { color: var(--muted); background: var(--surface-2); }
+.badge.warn { color: var(--warn); background: var(--warn-soft); }
+.check-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+#checkBtn { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.check-list { list-style: none; margin: 12px 0 10px; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.check-list li { display: grid; grid-template-columns: 18px 210px 1fr auto; gap: 8px; align-items: baseline; }
+.check-list .ok { color: var(--ok); } .check-list .bad { color: var(--bad); }
+.check-list .detail { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .check-list li { grid-template-columns: 18px 1fr; } .check-list .detail, .check-list .ms { grid-column: 2; } }
+.legend { font-size: 12px; margin: 10px 0 0; }
+
+/* test progress */
+.progress { margin-top: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+.bar { height: 4px; background: var(--border); border-radius: 4px; margin-top: 8px; overflow: hidden; }
+.bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+
+/* activity */
+.summary {
+  display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 10px 0;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px;
+}
+.summary div { display: grid; font-size: 12px; }
+#logs { margin: 10px 0 0; padding-left: 0; list-style: none; max-height: 420px; overflow: auto; font-size: 12px; }
+#logs li { padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+#logs .warn, .warn { color: var(--warn); }
+#logs .error { color: var(--bad); }
+
+@media (max-width: 640px) {
+  #list li { flex-wrap: wrap; }
+  #list .actions { width: 100%; justify-content: flex-end; }
+}
