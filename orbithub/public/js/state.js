@@ -45,8 +45,30 @@ export function ownerSelect(onChange, { created = false } = {}) {
 }
 
 /** Page header with title (data-testid=page-title) and right-side actions. */
+const SUBTITLES = {
+  "Dashboard": "Your extensions, devices and access at a glance",
+  "ProxyDeck proxies": "Add, check and switch on the proxies your ProxyDeck users get",
+  "Activity": "What the extensions did, newest first",
+  "Devices": "Every browser signed in to an extension",
+  "My account": "Your profile, password and sign-ins",
+  "Users": "Accounts, access per extension and device limits",
+  "Settings": "Sign-up, versions, kill switches and log retention",
+  "Audit log": "Who changed what, and when",
+  "Get the extensions": "Download, install and sign in",
+  "Catalog & config": "CitaMate catalog and page selectors",
+  "Office availability": "Which offices had appointments, and when",
+  "Offices to check": "Province and trámite pairs to watch",
+};
+
+/** Page header: a coloured band with the title, a short line under it and the page's actions. */
 export function pageHead(title, ...actions) {
-  return el("div", { class: "page-head" }, el("h1", { testid: "page-title" }, title), ...actions);
+  const sub = SUBTITLES[title];
+  return el(
+    "div",
+    { class: "page-head" },
+    el("div", { class: "page-title" }, el("h1", { testid: "page-title" }, title), sub ? el("p", { class: "page-sub" }, sub) : null),
+    el("div", { class: "page-actions" }, ...actions),
+  );
 }
 
 /** Owner for a new item: the user picked in the Owner filter, else the signed-in admin. */
