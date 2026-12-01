@@ -623,3 +623,88 @@ th:last-child, td:last-child { padding-right: 1rem; }
 .tabs:has(> button:only-child) { display: none; }
 .btn.primary, .btn.primary:hover { color: #fff; }
 .page-head .btn.primary, .page-head .btn.primary:hover { color: var(--hero-b); }
+
+/* =====================================================================
+   Proxies: each proxy is a card row (grid), not a dense table.
+   Same template for the header and every row so the columns line up.
+   ===================================================================== */
+.proxy-list { --pl-cols: 2.25rem 4.75rem minmax(15rem, 2.3fr) 5.5rem minmax(12rem, 1.5fr) minmax(10rem, 1.2fr) 10.5rem; background: none; border: 0; box-shadow: none; overflow: visible; }
+.proxy-list.with-owner { --pl-cols: 2.25rem 4.75rem minmax(15rem, 2.3fr) 5.5rem minmax(12rem, 1.5fr) minmax(10rem, 1.2fr) minmax(9rem, 1fr) 10.5rem; }
+.proxy-list table, .proxy-list thead, .proxy-list tbody { display: block; }
+.proxy-list tr { display: grid; grid-template-columns: var(--pl-cols); align-items: center; column-gap: 1rem; }
+.proxy-list th, .proxy-list td { display: block; padding: 0; border: 0; background: none; min-width: 0; }
+.proxy-list thead tr { padding: 0 1.25rem 0.5rem; }
+.proxy-list th { font-size: 0.6875rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.proxy-list tbody { display: flex; flex-direction: column; gap: 0.625rem; }
+.proxy-list tbody tr {
+  padding: 0.875rem 1.25rem; background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+  box-shadow: var(--card-shadow); transition: border-color 0.12s, box-shadow 0.12s, transform 0.12s;
+}
+.proxy-list tbody tr:hover { background: var(--surface); border-color: var(--border-strong); transform: translateY(-1px); box-shadow: 0 10px 26px rgba(59, 45, 184, 0.1); }
+.proxy-list tbody tr:has(input[type="checkbox"]:checked) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.proxy-list tr.load-row { display: block; background: none; border: 0; box-shadow: none; padding: 0.5rem; text-align: center; color: var(--muted); }
+.proxy-list tr.load-row:hover { transform: none; box-shadow: none; }
+.proxy-list td.actions { text-align: right; }
+
+/* the on/off switch sits on top of the identity block */
+.proxy-list td.pick { align-self: center; }
+
+.ident { display: grid; gap: 0.25rem; min-width: 0; }
+.ident-title strong { font-size: 0.9375rem; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ident-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; color: var(--muted); font-size: 0.8125rem; }
+.chip { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.04em; padding: 0.0625rem 0.4375rem; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
+.chip.soft { background: var(--surface-2); color: var(--muted); }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.score-cell { display: grid; justify-items: center; gap: 0.25rem; }
+.ring {
+  --c: var(--muted); width: 3.25rem; height: 3.25rem; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--c) calc(var(--p, 0) * 1%), var(--surface-2) 0);
+}
+.ring b { width: 2.5rem; height: 2.5rem; border-radius: 50%; display: grid; place-items: center; background: var(--surface); font-size: 0.9375rem; color: var(--c); }
+.ring.ok { --c: var(--ok); } .ring.warn { --c: var(--warn); } .ring.bad { --c: var(--danger); }
+
+.health { display: grid; gap: 0.375rem; }
+.health-top { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
+.health-top .speed { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.meter { display: block; height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--ok); }
+.meter.warn .meter-fill { background: var(--warn); } .meter.bad .meter-fill { background: var(--danger); }
+
+.last { display: grid; gap: 0.25rem; min-width: 0; }
+.ip-chip { display: inline-block; justify-self: start; font-size: 0.75rem; padding: 0.0625rem 0.5rem; border-radius: 6px; background: var(--surface-2); }
+
+.owner { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.owner-avatar { width: 1.75rem; height: 1.75rem; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 0.75rem; font-weight: 700; color: #fff; background: linear-gradient(135deg, #7b5cff, #3b2db8); }
+
+.icon-actions { display: inline-flex; gap: 0.375rem; }
+.icon-btn.sm { width: 2rem; height: 2rem; color: var(--muted); }
+.icon-btn.sm:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.icon-btn.sm.danger:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+.icon-btn .ico { display: grid; place-items: center; }
+
+/* Narrow screens: stacked cards */
+@media (max-width: 1100px) {
+  .proxy-list thead { display: none; }
+  .proxy-list tbody tr, .proxy-list.with-owner tbody tr {
+    grid-template-columns: auto auto 1fr auto; grid-template-areas: "pick status proxy score" "health health health health" "last last last last" "owner owner owner actions";
+    row-gap: 0.75rem;
+  }
+  .proxy-list td.pick { grid-area: pick; } .proxy-list td.c-status { grid-area: status; } .proxy-list td.c-proxy { grid-area: proxy; } .proxy-list td.c-score { grid-area: score; }
+  .proxy-list td.c-health { grid-area: health; } .proxy-list td.c-last { grid-area: last; } .proxy-list td.c-owner { grid-area: owner; }
+  .proxy-list td.actions { grid-area: actions; }
+}
+.proxy-list.scroll-list thead th { position: static; }
+.proxy-list thead { position: sticky; top: 0; z-index: 2; background: var(--bg); padding-top: 0.25rem; }
+@media (max-width: 1100px) { .proxy-list tbody tr:not(.load-row) { display: grid; } }
+.health-bar { display: flex; align-items: center; gap: 0.625rem; }
+.health-bar .meter { flex: 1; }
+.health-bar .spark { height: 1.125rem; flex: none; }
+.ident-sub { flex-wrap: nowrap; overflow: hidden; }
+.ident-sub .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ident-sub .chip { flex: none; }
+.ring { width: 2.875rem; height: 2.875rem; }
+.ring b { width: 2.25rem; height: 2.25rem; font-size: 0.875rem; }
+.proxy-list tbody tr { padding-top: 0.75rem; padding-bottom: 0.75rem; }
+/* the list scrolls inside its own box (loads more near the end); room for the card shadows */
+.proxy-list.scroll-list { overflow: auto; padding: 0 0.375rem 0.5rem; margin: 0 -0.375rem; }

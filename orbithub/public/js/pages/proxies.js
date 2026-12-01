@@ -121,6 +121,49 @@ function scoreBadge(sc) {
   return badge(`${sc.value} · ${BAND[band][0]}`, BAND[band][1]);
 }
 
+const ICONS = {
+  check: '<path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v5h-5" />',
+  history: '<circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" />',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M13.5 6.5l4 4" />',
+  delete: '<path d="M5 7h14" /><path d="M10 11v6M14 11v6" /><path d="M7 7l1 12h8l1-12" /><path d="M9 7V4h6v3" />',
+};
+/** Small round icon button (label shown as tooltip and read by screen readers). */
+function iconBtn(icon, label, testid, onclick, tone = "") {
+  const b = el("button", { type: "button", class: "icon-btn sm" + (tone ? " " + tone : ""), title: label, "aria-label": label, testid, onclick });
+  const svg = document.createElement("span");
+  svg.className = "ico";
+  // Static markup from ICONS above (no user data).
+  svg.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[icon]}</svg>`;
+  b.append(svg);
+  return b;
+}
+
+/** Name, login and server. A name that only repeats host:port gives way to the username. */
+function proxyIdentity(r) {
+  const server = `${r.host}:${r.port}`;
+  const plainName = !r.name || r.name === server || r.name === r.host;
+  const title = plainName && r.usernameTemplate ? r.usernameTemplate : r.name || server;
+  const place = [r.country, r.city].filter(Boolean).join(" · ").toUpperCase();
+  const login = !plainName && r.usernameTemplate ? r.usernameTemplate : "";
+  return el("div", { class: "ident" },
+    el("div", { class: "ident-title" }, el("strong", { title }, title)),
+    el("div", { class: "ident-sub" },
+      el("span", { class: "chip" }, String(r.scheme || "http").toUpperCase()),
+      el("span", { class: "mono", title: server }, server)),
+    login || place
+      ? el("div", { class: "ident-sub" }, place ? el("span", { class: "chip soft" }, place) : null, login ? el("span", { class: "mono", title: login }, login) : null)
+      : null);
+}
+
+/** Score as a coloured ring with the number inside. */
+function scoreRing(sc) {
+  const band = scoreBand(sc.value);
+  const ring = el("div", { class: "ring " + (band === "none" ? "none" : BAND[band][1]), title: band === "none" ? "Not checked yet" : `Score ${sc.value}/100 · ${BAND[band][0]}` },
+    el("b", null, band === "none" ? "–" : String(sc.value)));
+  ring.style.setProperty("--p", band === "none" ? 0 : sc.value);
+  return el("div", { class: "score-cell" }, ring, el("span", { class: "hint" }, band === "none" ? "New" : BAND[band][0]));
+}
+
 /** Bars for the recent checks: height = speed, colour = result (newest on the right). */
 function sparkline(results) {
   const bars = el("span", { class: "spark", "aria-hidden": "true" });
@@ -296,7 +339,7 @@ export default async function proxiesPage() {
       },
       {
         label: "Status",
-        class: "nowrap",
+        class: "c-status nowrap",
         render: (r) => el("button", {
           type: "button",
           class: "switch-btn" + (r.enabled ? " on" : ""),
@@ -312,50 +355,53 @@ export default async function proxiesPage() {
           },
         }, el("span", { class: "knob" }), r.enabled ? "On" : "Off"),
       },
-      { label: "Name", render: (r) => el("div", null, el("strong", null, r.name), r.usernameTemplate ? el("div", { class: "mono hint nowrap" }, r.usernameTemplate) : null) },
-      { label: "Server", render: (r) => el("div", null, el("span", { class: "mono nowrap" }, `${r.host}:${r.port}`),
-        el("div", { class: "hint" }, [String(r.scheme || "").toUpperCase(), [r.country, r.city].filter(Boolean).join(" / ").toUpperCase()].filter(Boolean).join(" · "))) },
-      { label: "Score", class: "nowrap", render: (r) => scoreBadge(r.score) },
-      { label: "Success", class: "nowrap", render: ({ score: sc }) => (sc.samples ? el("span", { title: `${sc.okCount} of the last ${sc.samples} checks worked` }, pct(sc.reliability), el("div", { class: "hint" }, `${sc.okCount}/${sc.samples} OK`)) : "") },
-      { label: "Speed", class: "nowrap", render: ({ score: sc }) => (sc.medianMs === null ? "" : sc.medianMs + " ms") },
-      { label: "Recent", render: (r) => (r.recent && r.recent.length ? sparkline(r.recent) : "") },
+      { label: "Proxy", class: "c-proxy", render: (r) => proxyIdentity(r) },
+      { label: "Score", class: "c-score", render: (r) => scoreRing(r.score) },
+      {
+        label: "Health",
+        class: "c-health",
+        render: (r) => {
+          const sc = r.score;
+          if (!sc.samples) return el("span", { class: "hint" }, "No checks yet");
+          const meter = el("span", { class: "meter " + (sc.reliability >= 0.8 ? "ok" : sc.reliability >= 0.5 ? "warn" : "bad") }, el("span", { class: "meter-fill" }));
+          meter.firstChild.style.width = Math.round(sc.reliability * 100) + "%";
+          return el("div", { class: "health" },
+            el("div", { class: "health-top" }, el("strong", { title: `${sc.okCount} of the last ${sc.samples} checks worked` }, pct(sc.reliability)), el("span", { class: "hint" }, `${sc.okCount}/${sc.samples} OK`), sc.medianMs === null ? null : el("span", { class: "speed" }, sc.medianMs + " ms")),
+            el("div", { class: "health-bar" }, meter, r.recent && r.recent.length ? sparkline(r.recent) : null));
+        },
+      },
       {
         label: "Last check",
-        class: "nowrap",
+        class: "c-last",
         render: ({ score: sc }) => {
           if (!sc.samples) return badge("Not checked");
-          // Two lines at most: status + age, then the error (failed) or the exit IP (working).
+          // Status + age, then the error (failed) or the exit IP (working).
           const second = !sc.lastOk && sc.lastError
             ? el("div", { class: "hint ellipsis", title: sc.lastError }, sc.lastError)
-            : sc.lastIp ? el("div", { class: "mono hint", title: "Exit IP of the last working check" }, sc.lastIp) : null;
-          return el("span", null, sc.lastOk ? badge("OK", "ok") : badge("Failed", "bad"), " ", el("span", { class: "hint", title: fmtTime(sc.lastChecked) }, ago(sc.lastChecked)), second);
+            : sc.lastIp ? el("div", { class: "mono ip-chip", title: "Exit IP of the last working check" }, sc.lastIp) : null;
+          return el("div", { class: "last" }, el("div", null, sc.lastOk ? badge("OK", "ok") : badge("Failed", "bad"), " ", el("span", { class: "hint", title: fmtTime(sc.lastChecked) }, ago(sc.lastChecked))), second);
         },
       },
     ];
-    if (showOwner()) cols.push({ label: "Owner", render: ownerCell });
+    if (showOwner()) cols.push({ label: "Owner", class: "c-owner", render: (r) => el("div", { class: "owner" }, el("span", { class: "owner-avatar", "aria-hidden": "true" }, (r.ownerName || "?")[0].toUpperCase()), ownerCell(r)) });
     cols.push({
       label: "",
       class: "actions",
       render: (r) =>
         el(
           "span",
-          null,
-          el("button", { type: "button", class: "btn small", testid: "row-check", title: "Check this proxy from the server now", onclick: () => checkNow([r.id]) }, "Check"),
-          el("button", { type: "button", class: "btn small", testid: "row-history", onclick: () => showHistory(r) }, "History"),
-          el("button", { type: "button", class: "btn small", testid: "row-edit", onclick: () => openEditor(r, load) }, "Edit"),
-          el("button", {
-            type: "button",
-            class: "btn small danger",
-            testid: "row-delete",
-            onclick: async () => {
-              if (!(await confirmDialog(`Delete the proxy "${r.name}"?`))) return;
-              try {
-                await del("/proxydeck/proxies/" + encodeURIComponent(r.id));
-                toast("Proxy deleted.", "ok");
-                load();
-              } catch (e) { toastError(e); }
-            },
-          }, "Delete"),
+          { class: "icon-actions" },
+          iconBtn("check", "Check this proxy from the server now", "row-check", () => checkNow([r.id])),
+          iconBtn("history", "Check history", "row-history", () => showHistory(r)),
+          iconBtn("edit", "Edit", "row-edit", () => openEditor(r, load)),
+          iconBtn("delete", "Delete", "row-delete", async () => {
+            if (!(await confirmDialog(`Delete the proxy "${r.name}"?`))) return;
+            try {
+              await del("/proxydeck/proxies/" + encodeURIComponent(r.id));
+              toast("Proxy deleted.", "ok");
+              load();
+            } catch (e) { toastError(e); }
+          }, "danger"),
         ),
     });
     return cols;
@@ -383,6 +429,8 @@ export default async function proxiesPage() {
         countLine.textContent = `Showing ${loaded} of ${total}${total !== undefined && (term || filter.value) ? " matching" : ""} proxies. Scores come from checks in ProxyDeck (Test / Test all, and while a proxy is in use) and from Check now here, which tests from the server. Switched-off proxies are hidden from ProxyDeck.`;
       },
     });
+    list.classList.add("proxy-list");
+    if (showOwner()) list.classList.add("with-owner");
     listBox.append(list);
   }
 
