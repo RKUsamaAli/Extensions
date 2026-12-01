@@ -17,6 +17,8 @@ const SEARCH_MIN = 5; // search shows only when there are more proxies than this
 let lastProfiles: ProxyProfile[] = [];
 let lastState: RuntimeState | null = null;
 let lastScores: Record<string, number | null> = {};
+let lastUsed: Record<string, number> = {};
+let shownActive: string | null = null;
 let unsupported = false;
 let signedIn = false;
 
@@ -27,8 +29,10 @@ function renderAuth(auth: AuthInfo): void {
   signedIn = auth.signedIn;
   panelUrl = auth.apiBase.replace(/\/+$/, "") + "/app#proxies";
   $("signin").hidden = signedIn;
-  $("account").hidden = !signedIn;
-  $("fabRow").hidden = !signedIn;
+  $("acctBtn").hidden = !signedIn;
+  if (!signedIn) setAccountMenu(false);
+  $("heroMain").hidden = !signedIn;
+  $("heroActions").hidden = !signedIn;
   $("pill").hidden = !signedIn;
   $("footer").hidden = !signedIn;
   $("serverError").hidden = !(signedIn && auth.error);
@@ -39,9 +43,30 @@ function renderAuth(auth: AuthInfo): void {
     $("unsupported").hidden = true;
     renderSignIn($("signin"), auth, () => void run({ type: "getState" }));
   } else {
-    renderAccount($("account"), auth, () => void run({ type: "getState" }));
+    renderAccount($("account"), auth, () => {
+      setAccountMenu(false);
+      void run({ type: "getState" });
+    });
+    const name = auth.user?.username ?? "";
+    $("acctBtn").textContent = (name[0] ?? "?").toUpperCase();
+    $("acctBtn").title = name ? `Account: ${name}` : "Account";
   }
 }
+
+function setAccountMenu(open: boolean): void {
+  $("accountMenu").hidden = !open;
+  $("acctBtn").setAttribute("aria-expanded", String(open));
+}
+$("acctBtn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  setAccountMenu($("accountMenu").hidden);
+});
+document.addEventListener("click", (e) => {
+  if (!$("accountMenu").hidden && !$("accountMenu").contains(e.target as Node)) setAccountMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") setAccountMenu(false);
+});
 
 const LABELS: Record<RuntimeState["status"], string> = {
   off: "Off",
@@ -67,6 +92,7 @@ async function run(msg: Message): Promise<void> {
     errorEl.hidden = true;
     fabToggle.checked = reply.settings.floatingButton;
     lastScores = reply.scores;
+    lastUsed = reply.lastUsed ?? {};
     unsupported = !reply.support.canProxy;
     $("unsupported").hidden = !unsupported;
     $("unsupportedText").textContent = !unsupported
@@ -99,7 +125,7 @@ async function run(msg: Message): Promise<void> {
 function setBusy(busy: boolean, text?: string): void {
   $("spinner").hidden = !busy;
   if (busy && text) $("statusText").textContent = text;
-  for (const el of document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("#main button, #main input, #fabRow input, #empty button, #copyDetails")) {
+  for (const el of document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("#main button, #main input, #heroActions button, #fabRow input, #empty button, #copyDetails")) {
     el.disabled = busy;
   }
 }
@@ -116,30 +142,44 @@ function render(state: RuntimeState, profiles: ProxyProfile[]): void {
   const q = search.value.trim().toLowerCase();
   // The active proxy always stays in the list. Best score first, so the
   // strongest proxies are at the top.
-  const shown = profiles
+  const sorted = profiles
     .filter((p) => !q || p.id === state.activeProfileId || displayName(p).toLowerCase().includes(q))
     .sort(byBestScore<ProxyProfile>(lastScores, displayName));
+  // The selected proxy is always the first card.
+  const sel = sorted.findIndex((p) => p.id === state.activeProfileId);
+  const shown = sel > 0 ? [sorted[sel]!, ...sorted.slice(0, sel), ...sorted.slice(sel + 1)] : sorted;
   $("noMatch").hidden = !q || shown.some((p) => p.id !== state.activeProfileId);
   $("count").textContent = profiles.length ? `· ${profiles.length}` : "";
-  list.replaceChildren(...shown.map((p) => proxyItem(p, p.id === state.activeProfileId)));
+  list.replaceChildren(...shown.map((p) => proxyItem(p, p.id === state.activeProfileId, state)));
+  // A new selection moves to the first card: bring it into view.
+  if (shownActive !== state.activeProfileId) list.scrollTop = 0;
+  shownActive = state.activeProfileId;
 
   const active = profiles.find((p) => p.id === state.activeProfileId);
-  const on = state.enabled && active && (state.status === "connected" || state.status === "connecting");
-  $("statusText").textContent = on ? (state.status === "connected" ? "Protected" : "Connecting…") : LABELS[state.status];
-  $("activeName").textContent = active ? (state.enabled ? "" : "Selected: ") + displayName(active) : "";
+  const soft = state.status === "error" && !!state.softError;
+  // Status band: big state, the proxy, exit IP.
+  const eyebrow =
+    !state.enabled || state.status === "off" ? "Not protected"
+    : state.status === "connected" ? "Protected"
+    : state.status === "connecting" ? "Connecting"
+    : soft ? "Checking connection"
+    : LABELS[state.status];
+  $("statusText").textContent = eyebrow;
+  $("activeName").textContent = active ? displayName(active) : "No proxy selected";
+  $("ipLine").hidden = !state.exitIp;
   $("ipLine").textContent = state.exitIp
-    ? `IP ${state.exitIp}${state.latencyMs !== null ? ` · ${formatDuration(state.latencyMs)}` : ""}`
+    ? `${state.exitIp}${state.latencyMs !== null ? ` · ${formatDuration(state.latencyMs)}` : ""}`
     : "";
   const session = state.sessionId !== null ? `Session ${state.sessionId}` : "";
   const checked = state.exitIp && state.checkedAt ? `checked ${formatAgo(state.checkedAt)}` : "";
   $("detail").textContent = [state.statusDetail, session, checked].filter(Boolean).join(" · ");
+  $("powerLabel").textContent = state.enabled ? "Tap to stop" : "Tap to connect";
 
-  // Header pill + power card colours follow the status.
-  const tone = state.status === "connected" ? "ok" : state.status === "connecting" ? "warn" : state.status === "off" ? "" : "bad";
+  const tone = state.status === "connected" ? "ok" : state.status === "connecting" || soft ? "warn" : state.status === "off" ? "" : "bad";
   $("dot").className = "dot" + (tone ? " " + tone : "");
-  $("pill").className = "pill" + (tone ? " " + tone : "");
-  $("pillText").textContent = LABELS[state.status];
-  $("hero").dataset.state = state.status === "connected" || state.status === "connecting" ? state.status : state.status === "off" ? "off" : "bad";
+  $("pillText").textContent = soft ? "Checking" : LABELS[state.status];
+  $("hero").dataset.state =
+    state.status === "connected" || state.status === "connecting" ? state.status : state.status === "off" ? "off" : soft ? "soft" : "bad";
 
   $("check").hidden = !state.enabled;
   $("newSession").hidden = !(state.enabled && active && usesSession(active.usernameTemplate));
@@ -151,7 +191,7 @@ search.addEventListener("input", () => {
 search.addEventListener("keydown", (e) => {
   // Enter switches to the first match.
   if (e.key !== "Enter") return;
-  const ids = [...list.querySelectorAll<HTMLElement>(".pitem")].map((b) => b.dataset.id ?? "");
+  const ids = [...list.querySelectorAll<HTMLElement>(".card")].map((b) => b.dataset.id ?? "");
   const first = ids.find((id) => id !== lastState?.activeProfileId);
   if (first) {
     search.value = "";
@@ -159,29 +199,29 @@ search.addEventListener("keydown", (e) => {
   }
 });
 
-/** One row of the proxy list: radio mark, name, type and score. */
-function proxyItem(p: ProxyProfile, checked: boolean): HTMLButtonElement {
-  const b = document.createElement("button");
+/** One card of the deck: country/type badge, score, name, when it was last used. */
+function proxyItem(p: ProxyProfile, checked: boolean, state: RuntimeState): HTMLButtonElement {
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = "") => {
+    const e = document.createElement(tag);
+    e.className = cls;
+    e.textContent = text;
+    return e;
+  };
+  const b = el("button", "card");
   b.type = "button";
-  b.className = "pitem";
   b.dataset.id = p.id;
   b.setAttribute("role", "radio");
   b.setAttribute("aria-checked", String(checked));
-  const radio = document.createElement("span");
-  radio.className = "radio";
-  const name = document.createElement("span");
-  name.className = "pname";
-  const strong = document.createElement("strong");
-  strong.textContent = displayName(p);
-  const sub = document.createElement("span");
-  sub.textContent = [p.scheme.toUpperCase(), p.country.toUpperCase(), p.city].filter(Boolean).join(" · ");
-  name.append(strong, sub);
+  b.title = `${displayName(p)} · ${p.scheme.toUpperCase()} ${p.host}:${p.port}`;
   const value = lastScores[p.id];
-  const score = document.createElement("span");
-  score.className = `score ${scoreBand(value ?? null)}`;
-  score.textContent = value === null || value === undefined ? "–" : String(value);
+  const score = el("span", `score ${scoreBand(value ?? null)}`, value === null || value === undefined ? "–" : String(value));
   score.title = value === null || value === undefined ? "Not tested yet" : `Score ${value}/100`;
-  b.append(radio, name, score);
+  const top = el("div", "card-top");
+  top.append(el("span", "cc", (p.country || p.scheme.replace(/\d+$/, "")).toUpperCase().slice(0, 5)), score);
+  const used = checked
+    ? state.enabled && state.status === "connected" ? "● In use now" : "Selected"
+    : lastUsed[p.id] ? `Used ${formatAgo(lastUsed[p.id])}` : "Not used yet";
+  b.append(top, el("span", "cname", displayName(p)), el("span", "cused", used));
   b.addEventListener("click", () => {
     if (!checked) void run({ type: "setActive", id: p.id });
   });

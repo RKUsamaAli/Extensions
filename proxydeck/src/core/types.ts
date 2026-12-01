@@ -32,6 +32,8 @@ export interface RuntimeState {
   exitIp: string | null;
   checkedAt: number | null;
   latencyMs: number | null;
+  /** status "error" that clears itself once pages load (IP check failed, one site failed). */
+  softError?: boolean;
 }
 
 export interface LogEntry {

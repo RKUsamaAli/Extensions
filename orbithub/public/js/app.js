@@ -24,7 +24,9 @@ const ADMIN_ROUTES = new Set(["users", "settings", "config", "audit"]);
 const ROUTE_EXT = { entries: "citamate", offices: "citamate", availability: "citamate", config: "citamate", proxies: "proxydeck" };
 
 const main = document.getElementById("main");
-const sidebar = document.getElementById("sidebar");
+const nav = document.getElementById("nav");
+const userMenu = document.getElementById("userMenu");
+const userBtn = document.getElementById("userBtn");
 let renderSeq = 0;
 
 async function boot() {
@@ -51,11 +53,15 @@ async function boot() {
   document.querySelectorAll("[data-ext]").forEach((n) => {
     if (!offers(n.dataset.ext)) n.remove();
   });
-  document.getElementById("whoami").textContent = `${state.user.username} · ${isAdmin ? "Admin" : "User"}`;
+  document.getElementById("whoami").textContent = isAdmin ? "Admin" : "User";
+  document.getElementById("whoName").textContent = state.user.username;
+  const initial = (state.user.username[0] || "?").toUpperCase();
+  document.getElementById("avatar").textContent = initial;
+  document.getElementById("avatarBig").textContent = initial;
   state.users = isAdmin ? await usersReq : [];
   window.addEventListener("hashchange", render);
   render();
-  // Office alerts: bell in the sidebar + live stream (only with CitaMate access).
+  // Office alerts: bell in the top bar + live stream (only with CitaMate access).
   if (offers("citamate")) startAlerts(document.getElementById("alertsSlot"));
 }
 
@@ -63,12 +69,15 @@ export async function render() {
   const seq = ++renderSeq;
   let name = (location.hash || "#dashboard").slice(1).split("?")[0];
   if (!ROUTES[name] || (ADMIN_ROUTES.has(name) && state.user.role !== "admin") || (ROUTE_EXT[name] && !offers(ROUTE_EXT[name]))) name = "dashboard";
-  document.querySelectorAll("#nav a").forEach((a) => {
+  document.querySelectorAll("a[data-route]").forEach((a) => {
     if (a.dataset.route === name) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  sidebar.classList.remove("open");
+  nav.classList.remove("open");
   document.getElementById("menuBtn").setAttribute("aria-expanded", "false");
+  setUserMenu(false);
+  // The user icon shows when one of its pages is open.
+  userBtn.classList.toggle("current", !!userMenu.querySelector(`a[data-route="${name}"]`));
   main.textContent = "";
   main.append(skeletonPage());
   try {
@@ -89,8 +98,26 @@ document.getElementById("signOut").addEventListener("click", async () => {
   location.href = "/login?signedout=1";
 });
 document.getElementById("menuBtn").addEventListener("click", (e) => {
-  const open = sidebar.classList.toggle("open");
+  const open = nav.classList.toggle("open");
   e.currentTarget.setAttribute("aria-expanded", String(open));
+});
+
+function setUserMenu(open) {
+  userMenu.hidden = !open;
+  userBtn.setAttribute("aria-expanded", String(open));
+}
+userBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setUserMenu(userMenu.hidden);
+});
+document.addEventListener("click", (e) => {
+  if (!userMenu.hidden && !userMenu.contains(e.target) && !userBtn.contains(e.target)) setUserMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !userMenu.hidden) {
+    setUserMenu(false);
+    userBtn.focus();
+  }
 });
 
 boot();

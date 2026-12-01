@@ -19,8 +19,11 @@ export interface MenuState {
   enabled: boolean;
   activeId: string | null;
   status: RuntimeState["status"];
+  /** status "error" that clears itself (IP check / one site failed): shown amber, not red. */
+  softError: boolean;
   exitIp: string | null;
-  items: { id: string; name: string; score: number | null }[];
+  /** The selected proxy first, then best score first. lastUsed: ms timestamp or null. */
+  items: { id: string; name: string; score: number | null; lastUsed: number | null }[];
   pos: FabPos;
 }
 
@@ -76,6 +79,8 @@ export type Reply =
       settings: Settings;
       /** Score out of 100 per proxy id; null = not checked yet. */
       scores: Record<string, number | null>;
+      /** When each proxy was last selected or turned on (ms), by id. */
+      lastUsed: Record<string, number>;
       /** Sign-in state; when signedIn is false, profiles is empty. */
       auth: AuthInfo;
       /** What this browser supports; canProxy false = ProxyDeck can't work here. */

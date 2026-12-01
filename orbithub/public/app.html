@@ -10,44 +10,47 @@
   <script type="module" src="/js/app.js"></script>
 </head>
 <body>
-  <div class="shell">
-    <aside class="sidebar" id="sidebar" aria-label="Main">
-      <div class="brand"><img class="logo" src="/img/orbithub.svg" alt="" width="28" height="28"> OrbitHub</div>
-      <nav class="nav" id="nav">
+  <header class="appbar">
+    <div class="appbar-inner">
+      <a class="brand" href="#dashboard"><img class="logo" src="/img/orbithub.svg" alt="" width="28" height="28"> OrbitHub</a>
+      <button type="button" class="btn small menu-btn" id="menuBtn" aria-controls="nav" aria-expanded="false" data-testid="menu-toggle">☰ Menu</button>
+      <nav class="topnav" id="nav" aria-label="Main">
         <a href="#dashboard" data-route="dashboard" data-testid="nav-dashboard">Dashboard</a>
-        <a href="#downloads" data-route="downloads" data-testid="nav-downloads">Get extensions</a>
-        <div class="nav-group" data-ext="citamate">CitaMate</div>
-        <a href="#entries" data-route="entries" data-ext="citamate" data-testid="nav-entries">Entries</a>
-        <a href="#offices" data-route="offices" data-ext="citamate" data-testid="nav-offices">Offices to check</a>
-        <a href="#availability" data-route="availability" data-ext="citamate" data-testid="nav-availability">Office availability</a>
-        <div class="nav-group" data-ext="proxydeck">ProxyDeck</div>
         <a href="#proxies" data-route="proxies" data-ext="proxydeck" data-testid="nav-proxies">Proxies</a>
-        <div class="nav-group">Account</div>
+        <a href="#entries" data-route="entries" data-ext="citamate" data-testid="nav-entries">Entries</a>
+        <a href="#offices" data-route="offices" data-ext="citamate" data-testid="nav-offices">Offices</a>
+        <a href="#availability" data-route="availability" data-ext="citamate" data-testid="nav-availability">Availability</a>
         <a href="#activity" data-route="activity" data-testid="nav-activity">Activity</a>
         <a href="#devices" data-route="devices" data-testid="nav-devices">Devices</a>
-        <a href="#account" data-route="account" data-testid="nav-account">My account</a>
-        <div class="nav-group admin-only" hidden>Admin</div>
-        <a href="#users" data-route="users" class="admin-only" hidden data-testid="nav-users">Users</a>
-        <a href="#settings" data-route="settings" class="admin-only" hidden data-testid="nav-settings">Settings</a>
-        <a href="#config" data-route="config" data-ext="citamate" class="admin-only" hidden data-testid="nav-config">Catalog &amp; config</a>
-        <a href="#audit" data-route="audit" class="admin-only" hidden data-testid="nav-audit">Audit log</a>
+        <a href="#downloads" data-route="downloads" data-testid="nav-downloads">Get extensions</a>
       </nav>
-      <div id="alertsSlot"></div>
-      <div class="foot">
-        <div class="whoami" id="whoami" data-testid="whoami"></div>
-        <div data-theme-switch></div>
-        <button type="button" class="btn" id="signOut" data-testid="sign-out">Sign out</button>
+      <div class="appbar-end">
+        <div id="alertsSlot"></div>
+        <div class="user">
+          <button type="button" class="avatar-btn" id="userBtn" aria-haspopup="true" aria-expanded="false" aria-controls="userMenu" data-testid="user-menu">
+            <span class="avatar" id="avatar">?</span><span class="caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="user-menu" id="userMenu" hidden>
+            <div class="user-head">
+              <span class="avatar big" id="avatarBig">?</span>
+              <div><strong id="whoName"></strong><div class="hint" id="whoami" data-testid="whoami"></div></div>
+            </div>
+            <a href="#account" data-route="account" data-testid="nav-account">My account</a>
+            <div class="menu-label admin-only" hidden>Admin</div>
+            <a href="#users" data-route="users" class="admin-only" hidden data-testid="nav-users">Users</a>
+            <a href="#settings" data-route="settings" class="admin-only" hidden data-testid="nav-settings">Settings</a>
+            <a href="#config" data-route="config" data-ext="citamate" class="admin-only" hidden data-testid="nav-config">Catalog &amp; config</a>
+            <a href="#audit" data-route="audit" class="admin-only" hidden data-testid="nav-audit">Audit log</a>
+            <div class="menu-sep"></div>
+            <div class="menu-row"><span class="hint">Theme</span><div data-theme-switch></div></div>
+            <button type="button" class="menu-signout" id="signOut" data-testid="sign-out">Sign out</button>
+          </div>
+        </div>
       </div>
-    </aside>
-    <div>
-      <div class="topbar">
-        <button type="button" class="btn small" id="menuBtn" aria-controls="sidebar" aria-expanded="false" data-testid="menu-toggle">☰ Menu</button>
-        <strong>OrbitHub</strong>
-      </div>
-      <main class="main" id="main" tabindex="-1">
-        <div class="loading">Loading…</div>
-      </main>
     </div>
-  </div>
+  </header>
+  <main class="main" id="main" tabindex="-1">
+    <div class="loading">Loading…</div>
+  </main>
 </body>
 </html>

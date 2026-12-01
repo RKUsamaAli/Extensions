@@ -2,6 +2,7 @@
 // read or restyle it, and ignores synthetic (page-generated) events.
 import ICON_SVG from "../../static/brand/icon.svg";
 import { scoreBand } from "../core/score";
+import { formatAgo } from "../core/format";
 import type { FabPos, MenuReply, MenuState, PageMessage } from "../shared/messages";
 
 declare global {
@@ -101,20 +102,30 @@ function mount(): void {
   function render(m: MenuState): void {
     pos = m.pos;
     place();
-    dot.className = "dot " + (m.enabled ? (m.status === "connected" ? "ok" : m.status === "connecting" ? "warn" : "bad") : "");
+    dot.className = "dot " + (m.enabled ? (m.status === "connected" ? "ok" : m.status === "connecting" || m.softError ? "warn" : "bad") : "");
     ipEl.textContent = m.enabled && m.exitIp ? m.exitIp : m.enabled ? "" : "Direct";
     const active = m.items.find((i) => i.id === m.activeId);
     fab.title = m.enabled && active ? `ProxyDeck: ${active.name}` : "ProxyDeck: off";
 
     const rows: HTMLButtonElement[] = [];
-    const row = (label: string, selected: boolean, onPick: () => void, score?: number | null) => {
+    const row = (label: string, selected: boolean, onPick: () => void, score?: number | null, detail?: string) => {
       const b = document.createElement("button");
       b.className = "item" + (selected ? " sel" : "");
       b.setAttribute("role", "menuitemradio");
       b.setAttribute("aria-checked", String(selected));
       b.dataset.name = label.toLowerCase();
       const name = document.createElement("span");
-      name.textContent = label;
+      name.className = "name";
+      const title = document.createElement("span");
+      title.className = "title";
+      title.textContent = label;
+      name.append(title);
+      if (detail) {
+        const sub = document.createElement("span");
+        sub.className = "sub";
+        sub.textContent = detail;
+        name.append(sub);
+      }
       b.append(name);
       if (score !== undefined) {
         const badge = document.createElement("span");
@@ -145,10 +156,17 @@ function mount(): void {
       applyFilter();
       return;
     }
-    row("Off (direct)", !m.enabled, () => void act({ type: "menuOff" }));
-    for (const item of m.items) {
-      row(item.name, m.enabled && item.id === m.activeId, () => void act({ type: "menuConnect", id: item.id }), item.score);
-    }
+    // The proxy in use sits at the very top, above "Off"; the rest follow by score.
+    const used = (item: MenuState["items"][number], on: boolean) =>
+      on ? (m.status === "connected" ? "In use now" : "Selected") : item.lastUsed ? `Used ${formatAgo(item.lastUsed)}` : "Not used yet";
+    const proxyRow = (item: MenuState["items"][number]) => {
+      const on = m.enabled && item.id === m.activeId;
+      row(item.name, on, () => void act({ type: "menuConnect", id: item.id }), item.score, used(item, on));
+    };
+    const current = m.enabled ? m.items.find((i) => i.id === m.activeId) : undefined;
+    if (current) proxyRow(current);
+    row("Off (direct)", !m.enabled, () => void act({ type: "menuOff" }), undefined, m.enabled ? "Turn the proxy off" : "No proxy");
+    for (const item of m.items) if (item !== current) proxyRow(item);
     search.hidden = m.items.length <= SEARCH_MIN;
     if (search.hidden) search.value = "";
     if (!m.items.length) {
@@ -165,11 +183,12 @@ function mount(): void {
   function applyFilter(): void {
     const q = search.value.trim().toLowerCase();
     let shown = 0;
-    items.querySelectorAll<HTMLButtonElement>(".item").forEach((b, i) => {
-      // Row 0 is "Off (direct)": always visible.
-      const match = i === 0 || !q || (b.dataset.name ?? "").includes(q);
+    items.querySelectorAll<HTMLButtonElement>(".item").forEach((b) => {
+      // "Off (direct)" and the proxy in use always stay visible.
+      const fixed = b.classList.contains("sel") || b.dataset.name === "off (direct)";
+      const match = fixed || !q || (b.dataset.name ?? "").includes(q);
       b.hidden = !match;
-      if (match && i > 0) shown++;
+      if (match && !fixed) shown++;
     });
     noMatch.hidden = !q || shown > 0;
   }
@@ -198,6 +217,8 @@ function mount(): void {
     fab.setAttribute("aria-expanded", "true");
     if (!items.childElementCount) setLoading("Loading…");
     const m = await call({ type: "menu" });
+    items.scrollTop = 0;
+    menu.scrollTop = 0;
     setLoading(null);
     if (!m) return;
     render(m);
@@ -339,7 +360,9 @@ const CSS = `
   display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: none;
   padding: 8px; border-radius: 8px; cursor: pointer; font: inherit; color: inherit;
 }
-.item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .name { display: grid; min-width: 0; flex: 1; }
+.item .title, .item .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .item .sub { font-size: 11px; color: #5b6477; font-weight: 400; }
 .item::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 2px solid #b8c0cc; flex: none; }
 .menu .item.sel, .menu .item.sel * { font-weight: 600; }
 .item.sel { background: #e3f5f3; }
@@ -349,7 +372,7 @@ const CSS = `
 .menu .err { color: #c62828; }
 @media (prefers-color-scheme: dark) {
   .menu, .menu * { color: #e7eaee; }
-  .menu .empty { color: #9aa5b3; }
+  .menu .empty, .menu .item .sub { color: #98a2b5; }
   .menu { background: #161b25; border-color: #2a3242; }
   .item.sel { background: #10302d; }
   .item:hover, .item:focus-visible { background: #2a2f38; }
