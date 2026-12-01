@@ -1,14 +1,17 @@
 // Activity: CitaMate logs, office sightings, ProxyDeck logs.
 import { get, del, qs } from "../api.js";
-import { el, table, toast, toastError, confirmDialog, fmtTime, badge, skeletonRows, drawer } from "../ui.js";
+import { el, table, toast, toastError, confirmDialog, fmtTime, ago, badge, drawer } from "../ui.js";
 import { jsonTree } from "../jsonview.js";
 import { ownerParam, ownerSelect, pageHead, showOwner, offers } from "../state.js";
+import { railCard, railTotals, splitLayout, detailHead, kvRows, groupByDay, markPicked } from "../layout.js";
 
 const STATUS = { done: ["Done", "ok"], ok: ["OK", "ok"], fail: ["Failed", "bad"], stuck: ["Stuck", "warn"], wait: ["Waiting", "warn"], info: ["Info", "info"], run: ["Running", "info"] };
 const LEVEL = { info: ["Info", "info"], warn: ["Warning", "warn"], error: ["Error", "bad"] };
 const pill = (map, k) => (map[k] ? badge(map[k][0], map[k][1]) : badge(k || "—"));
 
 const isError = (r) => r.status === "fail" || r.status === "stuck";
+/** "ip_check_failed" -> "IP check failed" */
+const humanEvent = (e) => { const t = String(e || "event").replace(/_/g, " ").replace(/\bip\b/gi, "IP"); return t.charAt(0).toUpperCase() + t.slice(1); };
 
 // ---------- page snapshots of failed CitaMate steps ----------
 const fieldText = (f) => `${f.type || f.tag}${f.id ? "#" + f.id : ""}${f.name ? "[" + f.name + "]" : ""}${f.label ? " '" + f.label + "'" : ""}${f.visible === false ? " (hidden)" : ""}`;
@@ -89,6 +92,7 @@ const TABS = [
   {
     id: "citamate-logs",
     ext: "citamate",
+    card: (r) => ({ badge: pill(STATUS, r.status), title: r.action || r.page || "Step", sub: [r.entry, r.page].filter(Boolean).join(" · "), text: r.detail }),
     title: "CitaMate log",
     path: "/citamate/logs",
     query: { context: "1" },
@@ -112,6 +116,7 @@ const TABS = [
   {
     id: "offices",
     ext: "citamate",
+    card: (r) => ({ badge: (r.offices || []).length ? badge(`${r.offices.length} open`, "ok") : badge("None", "bad"), title: [r.province, String(r.tramite || "").split("(")[0].trim()].filter(Boolean).join(" · "), sub: r.entry, text: (r.offices || []).map((o) => String(o.text || "").split(",")[0]).join("; ") }),
     title: "Office sightings",
     path: "/citamate/office-sightings",
     filters: [{ key: "kind", label: "Type", options: [["booking", "Booking"], ["check", "Office check"]] }],
@@ -132,6 +137,7 @@ const TABS = [
   {
     id: "proxydeck-logs",
     ext: "proxydeck",
+    card: (r) => ({ badge: pill(LEVEL, r.level), title: humanEvent(r.event), sub: r.profile, text: r.detail }),
     title: "ProxyDeck log",
     path: "/proxydeck/logs",
     filters: [{ key: "level", label: "Level", options: Object.entries(LEVEL).map(([v, [t]]) => [v, t]) }],
@@ -154,35 +160,40 @@ export default async function activityPage() {
   for (let i = TABS.length - 1; i >= 0; i--) if (!offers(TABS[i].ext)) TABS.splice(i, 1);
   if (!TABS.some((t) => t.id === currentTab)) currentTab = TABS[0] ? TABS[0].id : "";
   const root = el("div");
-  const body = el("div");
   const tabBar = el("div", { class: "tabs", role: "tablist" });
+  const findCard = el("div");
+  const totals = el("div");
+  const actions = el("div", { class: "rail-actions" });
+  const list = el("div", { class: "item-list timeline", testid: "activity-list" });
+  const count = el("span", { class: "hint", testid: "activity-count" });
+  const layout = splitLayout({
+    rail: [findCard, totals, actions],
+    main: [el("div", { class: "list-tools" }, tabBar, count), list],
+    emptyText: "Pick a record to see all its details.",
+    testid: "activity-detail",
+  });
+  let picked = null;
 
   function renderTabs() {
     tabBar.textContent = "";
     for (const t of TABS) {
-      tabBar.append(
-        el("button", {
-          type: "button",
-          role: "tab",
-          "aria-selected": String(t.id === currentTab),
-          testid: "tab-" + t.id,
-          onclick: () => { currentTab = t.id; renderTabs(); load(); },
-        }, t.title),
-      );
+      tabBar.append(el("button", {
+        type: "button", role: "tab", "aria-selected": String(t.id === currentTab), testid: "tab-" + t.id,
+        onclick: () => { currentTab = t.id; picked = null; layout.close(); renderTabs(); load(); },
+      }, t.title));
     }
   }
 
   async function load() {
     const tab = TABS.find((t) => t.id === currentTab);
-    body.textContent = "";
-    body.append(el("div", { class: "table-wrap" }, el("table", null, el("tbody", null, skeletonRows(6, 8)))));
+    list.replaceChildren(el("div", { class: "detail-loading" }, el("span", { class: "spinner" }), " Loading…"));
     let items = [];
     try {
       items = (await get(tab.path + qs({ owner: ownerParam(), limit: 5000, ...(tab.query || {}) }))).items || [];
-    } catch (e) {
-      toastError(e);
-    }
+    } catch (e) { toastError(e); }
     items = items.slice().reverse(); // newest first
+    items.forEach((r, i) => { r._key = `${r.t}-${i}`; });
+
     const filterVals = {};
     const search = el("input", { type: "search", placeholder: "Search…", "aria-label": "Search", testid: "activity-search" });
     const selects = tab.filters.map((f) => {
@@ -192,56 +203,87 @@ export default async function activityPage() {
       s.addEventListener("change", () => { filterVals[f.key] = s.value; draw(); });
       return s;
     });
-    const clearBtn = el("button", {
-      type: "button",
-      class: "btn danger",
-      testid: "activity-clear",
+    findCard.replaceChildren(railCard("Find", search, ...selects));
+    search.addEventListener("input", draw);
+
+    // Totals: all records, problems, last 24 h, and the newest one.
+    const problem = (r) => isError(r) || r.level === "error" || r.level === "warn" || (tab.id === "offices" && !(r.offices || []).length);
+    const day = items.filter((r) => Date.now() - r.t < 24 * 3600 * 1000).length;
+    const bad = items.filter(problem).length;
+    totals.replaceChildren(railTotals([
+      { value: items.length, label: "Records", note: "kept on the server" },
+      { value: day, label: "Last 24 h", note: "new records" },
+      { value: bad, label: tab.id === "offices" ? "No offices" : "Problems", note: tab.id === "proxydeck-logs" ? "warnings + errors" : "failed or stuck", tone: bad ? "bad" : "" },
+      { value: items.length ? ago(items[0].t) : "—", label: "Latest", note: items.length ? fmtTime(items[0].t) : "nothing yet" },
+    ], "activity-totals"));
+
+    let lastRows = [];
+    const exportBtn = tab.errors
+      ? el("button", { type: "button", class: "btn", testid: "activity-export-errors", onclick: () => {
+          const rows = filterVals.status ? lastRows : lastRows.filter(isError);
+          if (!rows.length) return toast("No failed or stuck steps to export.", "error");
+          exportErrorsCsv(rows, showOwner());
+          toast(`Exported ${rows.length} error${rows.length === 1 ? "" : "s"}.`, "ok");
+        } }, "Export errors (CSV)")
+      : null;
+    actions.replaceChildren(railCard("Actions", exportBtn, el("button", {
+      type: "button", class: "btn danger", testid: "activity-clear",
       onclick: async () => {
         if (!(await confirmDialog(`Clear your ${tab.title.toLowerCase()}? Other users' records are not touched.`, { okLabel: "Clear" }))) return;
         try {
           const r = await del(tab.path);
           toast(`Removed ${r.removed ?? 0} records.`, "ok");
-          load();
+          picked = null; layout.close(); load();
         } catch (e) { toastError(e); }
       },
-    }, "Clear my log");
-    const listBox = el("div");
-    let lastRows = [];
-    // Errors with their page snapshots: what the current filters show, or every error when none is set.
-    const exportBtn = tab.errors
-      ? el("button", {
-          type: "button",
-          class: "btn",
-          testid: "activity-export-errors",
-          onclick: () => {
-            const rows = filterVals.status ? lastRows : lastRows.filter(isError);
-            if (!rows.length) return toast("No failed or stuck steps to export.", "error");
-            exportErrorsCsv(rows, showOwner());
-            toast(`Exported ${rows.length} error${rows.length === 1 ? "" : "s"}.`, "ok");
-          },
-        }, "Export errors (CSV)")
-      : null;
+    }, "Clear my log")));
+
+    function showDetail(r) {
+      picked = r._key;
+      markPicked(list, picked);
+      const c = tab.card(r);
+      const cols = tab.columns().filter((col) => col.label && col.label !== "Time");
+      layout.open([
+        ...detailHead({ title: c.title || "Record", sub: fmtTime(r.t), onClose: () => layout.close() }),
+        el("div", { class: "d-score" }, c.badge, el("div", null, el("strong", null, c.sub || ""), el("div", { class: "hint" }, ago(r.t)))),
+        kvRows([...cols.map((col) => { const v = col.render(r); return [col.label, v === "" || v == null ? "" : v instanceof Node ? v : String(v)]; }),
+          ...(showOwner() ? [["Owner", r.ownerName]] : [])]),
+        r.context ? el("div", { class: "d-actions" }, el("button", { type: "button", class: "btn small", testid: "detail-snapshot", onclick: () => openSnapshot(r) }, "Page details")) : null,
+      ], { onClosed: () => { picked = null; markPicked(list, null); } });
+    }
+
+    function card(r) {
+      const c = tab.card(r);
+      const node = el("div", { class: "item-card tl-card" + (problem(r) ? " problem" : ""), "data-key": r._key, testid: "row", tabindex: "0", role: "button" },
+        el("span", { class: "tl-time mono", title: fmtTime(r.t) }, new Date(r.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })),
+        el("div", { class: "tl-badge" }, c.badge),
+        el("div", { class: "ic-main" },
+          el("div", { class: "ic-title" }, el("strong", null, c.title || "—"), c.sub ? el("span", { class: "ic-sub-inline" }, c.sub) : null, showOwner() && r.ownerName ? el("span", { class: "chip soft" }, r.ownerName) : null),
+          c.text ? el("div", { class: "ic-sub", title: c.text }, c.text) : null));
+      node.addEventListener("click", () => showDetail(r));
+      node.addEventListener("keydown", (e) => { if (e.key === "Enter") showDetail(r); });
+      return node;
+    }
+
     function draw() {
       const term = search.value.trim().toLowerCase();
       const rows = items.filter((r) => tab.match(r, filterVals)).filter((r) => !term || tab.text(r).some((v) => String(v || "").toLowerCase().includes(term)));
-      const cols = tab.columns();
-      if (showOwner()) cols.push({ label: "Owner", render: (r) => r.ownerName });
       lastRows = rows;
       const shown = rows.slice(0, 500);
-      listBox.textContent = "";
-      listBox.append(
-        table(cols, shown, { testid: "activity-table", empty: items.length ? "Nothing matches the filters." : "No records yet." }),
-        el("p", { class: "hint" }, `${rows.length} records` + (rows.length > shown.length ? ` (showing the newest ${shown.length})` : "")),
-      );
+      count.textContent = `${rows.length} records` + (rows.length > shown.length ? ` · newest ${shown.length} shown` : "");
+      if (!shown.length) {
+        list.replaceChildren(el("div", { class: "empty card", testid: "activity-empty" }, items.length ? "Nothing matches the filters." : "No records yet."));
+        return;
+      }
+      list.replaceChildren(...groupByDay(shown, (r) => r.t).map((g) =>
+        el("section", { class: "tl-day" }, el("h3", { class: "tl-day-label" }, g.label, el("span", { class: "hint" }, ` · ${g.items.length}`)), g.items.map(card))));
+      markPicked(list, picked);
     }
-    search.addEventListener("input", draw);
-    body.textContent = "";
-    body.append(el("div", { class: "toolbar" }, search, selects, el("span", { class: "spacer" }), exportBtn, clearBtn), listBox);
     draw();
   }
 
   renderTabs();
-  root.append(pageHead("Activity", ownerSelect(load)), tabBar, body);
+  root.append(pageHead("Activity", ownerSelect(load)), layout.node);
   await load();
   return root;
 }
