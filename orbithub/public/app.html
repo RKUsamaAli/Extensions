@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OrbitHub</title>
+  <link rel="icon" href="/img/orbithub.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/js/theme.js"></script>
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <header class="appbar">
+    <div class="appbar-inner">
+      <a class="brand" href="#dashboard"><img class="logo" src="/img/orbithub.svg" alt="" width="28" height="28"> OrbitHub</a>
+      <button type="button" class="icon-btn menu-btn" id="menuBtn" aria-controls="nav" aria-expanded="false" aria-label="Menu" title="Menu" data-testid="menu-toggle">
+        <svg class="i-open" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <svg class="i-close" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <nav class="topnav" id="nav" aria-label="Main">
+        <a href="#dashboard" data-route="dashboard" data-testid="nav-dashboard">Dashboard</a>
+        <a href="#proxies" data-route="proxies" data-ext="proxydeck" data-testid="nav-proxies">Proxies</a>
+        <a href="#entries" data-route="entries" data-ext="citamate" data-testid="nav-entries">Entries</a>
+        <a href="#offices" data-route="offices" data-ext="citamate" data-testid="nav-offices">Offices</a>
+        <a href="#availability" data-route="availability" data-ext="citamate" data-testid="nav-availability">Availability</a>
+        <a href="#activity" data-route="activity" data-testid="nav-activity">Activity</a>
+        <a href="#devices" data-route="devices" data-testid="nav-devices">Devices</a>
+      </nav>
+      <div class="appbar-end">
+        <div id="alertsSlot"></div>
+        <div class="user">
+          <button type="button" class="avatar-btn" id="userBtn" aria-haspopup="true" aria-expanded="false" aria-controls="userMenu" data-testid="user-menu">
+            <span class="avatar" id="avatar">?</span>
+          </button>
+          <div class="user-menu" id="userMenu" hidden>
+            <div class="user-head">
+              <span class="avatar big" id="avatarBig">?</span>
+              <strong id="whoName" data-testid="whoami"></strong>
+            </div>
+            <a href="#account" data-route="account" data-testid="nav-account">My account</a>
+            <a href="#downloads" data-route="downloads" data-testid="nav-downloads">Get extensions</a>
+            <a href="#users" data-route="users" class="admin-only" hidden data-testid="nav-users">Users</a>
+            <a href="#settings" data-route="settings" class="admin-only" hidden data-testid="nav-settings">Settings</a>
+            <a href="#config" data-route="config" data-ext="citamate" class="admin-only" hidden data-testid="nav-config">Catalog &amp; config</a>
+            <a href="#audit" data-route="audit" class="admin-only" hidden data-testid="nav-audit">Audit log</a>
+            <div class="menu-sep"></div>
+            <div class="menu-row"><div data-theme-switch></div></div>
+            <button type="button" class="menu-signout" id="signOut" data-testid="sign-out">Sign out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main class="main" id="main" tabindex="-1">
+    <div class="loading">Loading…</div>
+  </main>
+</body>
+</html>

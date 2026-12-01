@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProxyDeck – Proxies &amp; settings</title>
+  <link rel="icon" href="../icons/icon32.png">
+  <link rel="stylesheet" href="../shared/ui.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <header class="hero">
+      <div class="hero-row">
+        <img class="brand-logo" src="../brand/icon.svg" alt="">
+        <div class="grow">
+          <h1>ProxyDeck</h1>
+          <div class="sub">Your proxies, scores and activity</div>
+        </div>
+        <button id="manageBtn" class="hero-btn" data-testid="manage-proxies" title="Add, edit and delete proxies in the web panel" hidden>Manage proxies ↗</button>
+      </div>
+      <div class="row account hero-account" id="account" data-testid="account" hidden></div>
+    </header>
+
+    <section class="card" id="signinCard" hidden></section>
+    <p id="serverError" class="error card" data-testid="server-error" hidden></p>
+
+    <div id="appContent" hidden>
+
+    <p id="unsupported" class="error card" hidden></p>
+    <p id="limited" class="warn card" hidden></p>
+    <p id="pageError" class="error card" hidden></p>
+
+    <!-- Proxy list -->
+    <section class="card">
+      <div class="row wrap">
+        <h2 class="grow">Your proxies <span id="count" class="muted"></span></h2>
+        <label class="inline" for="sort">Sort</label>
+        <select id="sort" class="auto">
+          <option value="score">Best score</option>
+          <option value="speed">Fastest</option>
+          <option value="name">Name</option>
+          <option value="added">Order added</option>
+        </select>
+        <button id="testAllBtn" data-testid="test-all">Test all</button>
+      </div>
+      <div id="testProgress" class="progress" hidden>
+        <div class="row"><span class="spinner"></span><span id="testText" class="grow">Testing…</span><button id="testCancel">Cancel</button></div>
+        <div class="bar"><span id="testBar"></span></div>
+      </div>
+      <input id="search" type="search" placeholder="Search by name, username, host or IP" aria-label="Search proxies" hidden>
+      <p id="loadingList" class="row muted"><span class="spinner"></span>Loading proxies…</p>
+      <p id="noProfiles" class="muted" hidden>No proxies yet. Add them in the web panel with <b>Manage proxies</b>; they appear here automatically.</p>
+      <p id="noMatch" class="muted" hidden>No matching proxies</p>
+      <ul id="list" data-testid="proxy-list"></ul>
+      <p class="muted legend">Score out of 100 from the last 20 checks: 70 for how often it works, 30 for speed (0.3 s or faster = full, 3 s or slower = none), minus 15 if the latest check failed.</p>
+    </section>
+
+    <section class="card">
+      <h2>Settings</h2>
+      <label class="setting" for="fabToggle">
+        <span class="grow">
+          <strong>Show floating button on pages</strong><br>
+          <span class="muted">A small button on every website to switch proxy or turn it off. Drag it to move it.</span>
+        </span>
+        <span class="switch"><input id="fabToggle" type="checkbox" role="switch"><span></span></span>
+      </label>
+      <label class="setting check-row" for="allUsersToggle" id="allUsersRow" hidden>
+        <span class="grow">
+          <strong>Show every user's proxies</strong><br>
+          <span class="muted">Admins only: list the proxies of all users (each shows whose it is), not only your own.</span>
+        </span>
+        <span class="switch"><input id="allUsersToggle" type="checkbox" role="switch" data-testid="all-users-toggle"><span></span></span>
+      </label>
+      <div class="setting check-row">
+        <span class="grow">
+          <strong>Browser check</strong><br>
+          <span class="muted">Tests each browser feature ProxyDeck uses. Useful in browsers other than Chrome, such as Orion.</span>
+        </span>
+        <button id="checkBtn" type="button"><span id="checkSpin" class="spinner" hidden></span> <span id="checkText">Run check</span></button>
+      </div>
+      <div id="checkResult" hidden>
+        <ul id="checkList" class="check-list"></ul>
+        <button id="copyCheck" type="button">Copy results</button>
+      </div>
+    </section>
+
+    <!-- Activity -->
+    <section class="card" id="activity">
+      <div class="row wrap">
+        <h2 class="grow">Activity</h2>
+        <label class="inline" for="logFilter">Proxy</label>
+        <select id="logFilter" class="auto"><option value="">All proxies</option></select>
+        <button id="clearLogs">Clear</button>
+      </div>
+      <div id="proxySummary" class="summary" hidden></div>
+      <p id="noLogs" class="muted" hidden>No activity yet.</p>
+      <ol id="logs" class="mono"></ol>
+    </section>
+    </div>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

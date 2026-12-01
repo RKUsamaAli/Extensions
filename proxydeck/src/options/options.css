@@ -1,0 +1,94 @@
+/* Header band (matches the popup) */
+.hero {
+  position: relative; overflow: hidden; color: #fff; padding: 22px 24px 18px; border-radius: 20px;
+  background:
+    radial-gradient(circle at 95% -20%, rgba(255, 255, 255, .25) 0, rgba(255, 255, 255, 0) 45%),
+    linear-gradient(140deg, var(--brand-a), var(--brand-b));
+  box-shadow: 0 14px 34px rgba(59, 79, 216, .25);
+}
+.hero-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.hero .brand-logo { width: 48px; height: 48px; border-radius: 13px; box-shadow: 0 0 0 2px rgba(255, 255, 255, .35); }
+.hero h1 { font-size: 22px; color: #fff; }
+.hero .sub { font-size: 13px; color: rgba(255, 255, 255, .82); }
+.hero-btn { background: #fff; color: var(--brand-b); border-color: #fff; font-weight: 650; padding: 9px 14px; }
+.hero-btn:hover:not(:disabled) { background: #eef2ff; border-color: #eef2ff; }
+.hero-account {
+  margin-top: 16px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, .16); color: #fff;
+}
+.hero-account .muted { color: rgba(255, 255, 255, .8); }
+.hero-account button { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .3); color: #fff; }
+.hero-account button:hover:not(:disabled) { background: rgba(255, 255, 255, .26); border-color: rgba(255, 255, 255, .4); }
+main { max-width: 880px; margin: 0 auto; padding: 28px 16px 56px; display: grid; gap: 16px; }
+/* The signed-in content is one wrapper inside main: give its cards the same spacing. */
+#appContent { display: grid; gap: 16px; }
+#appContent[hidden] { display: none; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; box-shadow: var(--shadow); }
+.card h2 { font-size: 15px; margin: 0; }
+.card > h2 { margin-bottom: 12px; }
+#signinCard { max-width: 380px; width: 100%; justify-self: center; padding: 22px; }
+.card > h2, .card > .row > h2 { font-size: 15px; }
+p.card { margin: 0; }
+.error.card { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+.warn.card { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.wrap { flex-wrap: wrap; }
+select.auto { width: auto; }
+label.inline { margin: 0; }
+.setting { display: flex; gap: 16px; align-items: center; color: var(--text); font-size: 13px; cursor: pointer; margin: 0; }
+#search { margin: 10px 0; }
+
+/* proxy list: cards, two per row on wide screens */
+#list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); }
+#list li {
+  display: grid; grid-template-columns: auto 1fr; grid-template-areas: "score main" "score actions"; gap: 8px 14px; align-items: start;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; transition: border-color .12s, transform .12s, box-shadow .12s;
+}
+#list li:hover { border-color: var(--border-strong); transform: translateY(-1px); box-shadow: var(--shadow); }
+#list li.connected, #list li.connecting {
+  border: 2px solid transparent; padding: 13px;
+  background: linear-gradient(var(--surface), var(--surface)) padding-box, linear-gradient(140deg, var(--brand-a), var(--brand-b)) border-box;
+}
+#list li > .score { grid-area: score; min-width: 48px; height: 48px; display: grid; place-items: center; font-size: 16px; border-radius: 14px; }
+#list .main { grid-area: main; min-width: 0; }
+#list .title { display: flex; gap: 8px; align-items: center; }
+#list .title strong { font-size: 14px; }
+#list .title strong, #list .addr, #list .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#list .addr, #list .meta { font-size: 12px; margin-top: 2px; }
+#list .meta { white-space: normal; }
+#list .actions { grid-area: actions; display: flex; gap: 6px; justify-content: flex-end; }
+#list .actions button { padding: 4px 12px; font-size: 12px; }
+.badge { font-size: 11px; font-weight: 600; color: var(--ok); background: var(--ok-soft); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.badge.idle { color: var(--muted); background: var(--surface-2); }
+.badge.warn { color: var(--warn); background: var(--warn-soft); }
+.check-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+#checkBtn { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.check-list { list-style: none; margin: 12px 0 10px; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.check-list li { display: grid; grid-template-columns: 18px 210px 1fr auto; gap: 8px; align-items: baseline; }
+.check-list .ok { color: var(--ok); } .check-list .bad { color: var(--bad); }
+.check-list .detail { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .check-list li { grid-template-columns: 18px 1fr; } .check-list .detail, .check-list .ms { grid-column: 2; } }
+.legend { font-size: 12px; margin: 10px 0 0; }
+
+/* test progress */
+.progress { margin-top: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+.bar { height: 4px; background: var(--border); border-radius: 4px; margin-top: 8px; overflow: hidden; }
+.bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+
+/* activity */
+.summary {
+  display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 10px 0;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px;
+}
+.summary div { display: grid; font-size: 12px; }
+#logs { margin: 10px 0 0; padding-left: 0; list-style: none; max-height: 420px; overflow: auto; font-size: 12px; }
+#logs li { padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+#logs .warn, .warn { color: var(--warn); }
+#logs .error { color: var(--bad); }
+
+
+
+/* Even spacing inside cards (no browser-default paragraph margins). */
+.card > p { margin: 10px 0 0; }
+.card > p.legend { margin-top: 12px; }
+#list:empty { display: none; }
+#logs:empty { display: none; }
+#list .badge.owner { color: var(--accent); background: var(--accent-soft); }
