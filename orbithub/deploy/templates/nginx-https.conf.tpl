@@ -7,7 +7,6 @@
 # ---- per-IP rate limits (first layer; the app adds its own login lockout) ----
 limit_req_zone  $binary_remote_addr zone=orbithub_login:10m rate=10r/m;
 limit_req_zone  $binary_remote_addr zone=orbithub_api:10m   rate=20r/s;
-limit_req_status 429;
 
 log_format orbithub_main '$remote_addr [$time_local] "$request" $status $body_bytes_sent '
                        'rt=$request_time rid=$request_id "$http_user_agent"';
@@ -16,6 +15,7 @@ upstream orbithub_app { server 127.0.0.1:{{APP_PORT}}; keepalive 16; }
 
 # ---- HTTP: ACME challenges + redirect to HTTPS --------------------------------
 server {
+    limit_req_status 429;   # per server: ext-hub sets it http-wide on a shared server
     listen {{HTTP_PORT}} {{DEFAULT_SERVER}};
     listen [::]:{{HTTP_PORT}} {{DEFAULT_SERVER}};
     server_name {{SERVER_NAME}};
@@ -30,6 +30,7 @@ server {
 }
 
 server {
+    limit_req_status 429;   # per server: ext-hub sets it http-wide on a shared server
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
     server_name {{SERVER_NAME}};

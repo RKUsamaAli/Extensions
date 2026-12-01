@@ -368,7 +368,13 @@ write_nginx() {
     fi
     ln -sfn /etc/nginx/sites-available/orbithub.conf /etc/nginx/sites-enabled/orbithub.conf
     rm -f /etc/nginx/sites-enabled/default
-    nginx -t >/dev/null 2>&1 || { nginx -t; die "nginx config test failed"; }
+    if ! nginx -t >/dev/null 2>&1; then
+        nginx -t || true
+        # Never leave a broken site switched on: the next reload would take down
+        # every site on this server (e.g. ext-hub).
+        rm -f /etc/nginx/sites-enabled/orbithub.conf
+        die "nginx config test failed - OrbitHub's site was switched off again; other sites are untouched."
+    fi
     nginx_reload
 }
 
