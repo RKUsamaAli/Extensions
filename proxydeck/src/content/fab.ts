@@ -16,11 +16,17 @@ function mount(): void {
   host.style.cssText = "all: initial; position: fixed; z-index: 2147483646;";
   const root = host.attachShadow({ mode: "closed" });
   root.innerHTML = `<style>${CSS}</style>
-    <button class="fab" part="fab" aria-label="ProxyDeck: switch proxy" aria-haspopup="menu" aria-expanded="false">
-      ${ICON}<span class="dot"></span>
+    <button class="fab is-off" part="fab" aria-label="ProxyDeck: switch proxy" aria-haspopup="menu" aria-expanded="false">
+      <span class="dot"></span><span class="fab-label"></span><span class="fab-power">${POWER}</span>
     </button>
     <div class="menu" role="menu" hidden>
-      <div class="head"><strong>ProxyDeck</strong><span class="ip"></span></div>
+      <div class="head" data-state="off">
+        <div class="head-top"><span class="brand">${ICON}</span><strong>ProxyDeck</strong>
+          <label class="sw" title="Proxy on/off"><input class="toggle" type="checkbox" role="switch" aria-label="Proxy on/off"><span></span></label></div>
+        <div class="head-status"></div>
+        <div class="head-name"></div>
+        <div class="ip"></div>
+      </div>
       <input class="search" type="search" placeholder="Search proxies" aria-label="Search proxies" hidden>
       <div class="loading" hidden><span class="spin"></span><span class="loading-text">Loading…</span></div>
       <div class="items"></div>
@@ -35,6 +41,13 @@ function mount(): void {
   const ipEl = root.querySelector<HTMLSpanElement>(".ip")!;
   const errEl = root.querySelector<HTMLDivElement>(".err")!;
   const dot = root.querySelector<HTMLSpanElement>(".dot")!;
+  const fabLabel = root.querySelector<HTMLSpanElement>(".fab-label")!;
+  const head = root.querySelector<HTMLDivElement>(".head")!;
+  const headStatus = root.querySelector<HTMLDivElement>(".head-status")!;
+  const headName = root.querySelector<HTMLDivElement>(".head-name")!;
+  const toggle = root.querySelector<HTMLInputElement>(".toggle")!;
+  const sw = root.querySelector<HTMLLabelElement>(".sw")!;
+  let last: MenuState | null = null;
   const search = root.querySelector<HTMLInputElement>(".search")!;
   const loading = root.querySelector<HTMLDivElement>(".loading")!;
   const loadingText = root.querySelector<HTMLSpanElement>(".loading-text")!;
@@ -102,10 +115,22 @@ function mount(): void {
   function render(m: MenuState): void {
     pos = m.pos;
     place();
-    dot.className = "dot " + (m.enabled ? (m.status === "connected" ? "ok" : m.status === "connecting" || m.softError ? "warn" : "bad") : "");
-    ipEl.textContent = m.enabled && m.exitIp ? m.exitIp : m.enabled ? "" : "Direct";
+    last = m;
+    const tone = !m.enabled ? "off" : m.status === "connected" ? "ok" : m.status === "connecting" || m.softError ? "warn" : "bad";
+    dot.className = "dot " + tone;
     const active = m.items.find((i) => i.id === m.activeId);
-    fab.title = m.enabled && active ? `ProxyDeck: ${active.name}` : "ProxyDeck: off";
+    // The button: a status pill with the proxy's name while on, a small round button while off.
+    fab.className = "fab" + (m.enabled && active ? " tone-" + tone : " is-off") + (fab.classList.contains("working") ? " working" : "");
+    fabLabel.textContent = m.enabled && active ? active.name : "";
+    fab.title = m.enabled && active ? `ProxyDeck: ${active.name} (${STATUS_TEXT[tone] ?? ""})` : "ProxyDeck: off";
+    // Menu header: status, proxy, exit IP and the on/off switch.
+    head.dataset.state = tone;
+    headStatus.textContent = STATUS_TEXT[tone] ?? "";
+    headName.textContent = active ? active.name : m.signedIn ? "No proxy selected" : "";
+    ipEl.textContent = m.enabled && m.exitIp ? m.exitIp : m.enabled ? "" : "Direct connection";
+    toggle.checked = m.enabled;
+    toggle.disabled = !m.signedIn || !m.items.length;
+    sw.hidden = !m.signedIn;
 
     const rows: HTMLButtonElement[] = [];
     const row = (label: string, selected: boolean, onPick: () => void, score?: number | null, detail?: string) => {
@@ -165,7 +190,6 @@ function mount(): void {
     };
     const current = m.enabled ? m.items.find((i) => i.id === m.activeId) : undefined;
     if (current) proxyRow(current);
-    row("Off (direct)", !m.enabled, () => void act({ type: "menuOff" }), undefined, m.enabled ? "Turn the proxy off" : "No proxy");
     for (const item of m.items) if (item !== current) proxyRow(item);
     search.hidden = m.items.length <= SEARCH_MIN;
     if (search.hidden) search.value = "";
@@ -173,7 +197,7 @@ function mount(): void {
       const empty = document.createElement("div");
       empty.className = "empty";
       empty.textContent = "No proxies yet. Add them in the web panel (Manage proxies).";
-      items.replaceChildren(rows[0]!, empty);
+      items.replaceChildren(empty);
     } else {
       items.replaceChildren(...rows);
     }
@@ -184,8 +208,8 @@ function mount(): void {
     const q = search.value.trim().toLowerCase();
     let shown = 0;
     items.querySelectorAll<HTMLButtonElement>(".item").forEach((b) => {
-      // "Off (direct)" and the proxy in use always stay visible.
-      const fixed = b.classList.contains("sel") || b.dataset.name === "off (direct)";
+      // The proxy in use always stays visible.
+      const fixed = b.classList.contains("sel");
       const match = fixed || !q || (b.dataset.name ?? "").includes(q);
       b.hidden = !match;
       if (match && !fixed) shown++;
@@ -275,11 +299,17 @@ function mount(): void {
   document.addEventListener("pointerdown", (e) => {
     if (!menu.hidden && !e.composedPath().includes(host)) close();
   }, true);
+  toggle.addEventListener("change", (e) => {
+    if (!e.isTrusted || busy || !last) return;
+    if (!toggle.checked) return void act({ type: "menuOff" });
+    const id = last.activeId ?? last.items[0]?.id;
+    if (id) void act({ type: "menuConnect", id });
+  });
   search.addEventListener("input", applyFilter);
   search.addEventListener("keydown", (e) => {
     // Enter picks the first visible proxy.
     if (e.isTrusted && e.key === "Enter") {
-      const first = [...items.querySelectorAll<HTMLButtonElement>(".item")].slice(1).find((b) => !b.hidden);
+      const first = [...items.querySelectorAll<HTMLButtonElement>(".item")].find((b) => !b.hidden && !b.classList.contains("sel"));
       first?.click();
     }
   });
@@ -294,6 +324,11 @@ function mount(): void {
       if (m && !busy) render(m);
     });
   refresh();
+  // The status (connecting -> connected, IP checks) lives in session storage, which
+  // pages can't watch: look again now and then while the tab is visible and on.
+  setInterval(() => {
+    if (document.visibilityState === "visible" && menu.hidden && last?.enabled && !busy) refresh();
+  }, 15_000);
   // Same state in every tab: follow changes made in another tab, the popup or the
   // worker (on/off, chosen proxy, sign-in), and catch up when this tab comes back.
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -308,81 +343,123 @@ function mount(): void {
 // Its gradient ids are prefixed so they can't clash inside other SVGs.
 const ICON = ICON_SVG.replace(/id="([\w-]+)"/g, 'id="pdfab-$1"').replace(/url\(#([\w-]+)\)/g, "url(#pdfab-$1)");
 
+const POWER = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+const STATUS_TEXT: Record<string, string> = { ok: "Protected", warn: "Checking", bad: "Problem", off: "Not protected" };
+
 const CSS = `
 :host { all: initial; }
 * { box-sizing: border-box; }
-.menu, .menu * { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1b1f24; }
+.menu, .menu *, .fab { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #111827; }
+
+/* ---- the button: a status pill (on) or a small round button (off) ---- */
 .fab {
-  position: relative; width: 50px; height: 50px; border-radius: 15px; border: 0; padding: 0;
-  display: block; cursor: pointer; touch-action: none; background: none;
-  filter: drop-shadow(0 4px 12px rgba(16, 40, 80, .35)); opacity: .9; transition: opacity .15s, transform .15s;
+  position: relative; display: inline-flex; align-items: center; gap: 7px; height: 40px; max-width: 190px;
+  padding: 0 14px 0 12px; border: 0; border-radius: 999px; cursor: pointer; touch-action: none; color: #fff;
+  background: linear-gradient(135deg, #14B8A6, #3B4FD8); box-shadow: 0 6px 18px rgba(16, 40, 80, .3);
+  opacity: .94; transition: opacity .15s, transform .15s, box-shadow .15s, background .2s;
 }
-.fab svg { display: block; width: 100%; height: 100%; }
-.fab:hover, .fab:focus-visible, .fab[aria-expanded="true"] { opacity: 1; transform: scale(1.06); }
+.fab:hover, .fab:focus-visible, .fab[aria-expanded="true"] { opacity: 1; transform: translateY(-1px); box-shadow: 0 10px 24px rgba(16, 40, 80, .35); }
 .fab:focus-visible { outline: 2px solid #14B8A6; outline-offset: 3px; }
-.dot { position: absolute; right: -3px; top: -3px; width: 14px; height: 14px; border-radius: 50%;
-  background: #9aa5b3; border: 2px solid #fff; }
-.dot.ok { background: #22c55e; } .dot.warn { background: #f59e0b; } .dot.bad { background: #dc2626; }
+.fab.tone-ok { background: linear-gradient(135deg, #10B981, #0E9F8E 45%, #3B4FD8); }
+.fab.tone-warn { background: linear-gradient(135deg, #F59E0B, #D97706); }
+.fab.tone-bad { background: linear-gradient(135deg, #EF4444, #B91C1C); }
+.fab.is-off { width: 40px; padding: 0; justify-content: center; background: #ffffff; color: #5b6477; box-shadow: 0 4px 14px rgba(16, 24, 40, .22); border: 1px solid #dde2ec; }
+.fab .fab-label { font-weight: 650; font-size: 12.5px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fab.is-off .fab-label, .fab.is-off .dot { display: none; }
+.fab .fab-power { display: none; color: inherit; }
+.fab.is-off .fab-power { display: grid; place-items: center; }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, .3); }
+.fab.working .dot { animation: rs-pulse 1s ease-in-out infinite; }
+.fab.working.is-off .fab-power { animation: rs-pulse 1s ease-in-out infinite; }
+
+/* ---- the menu ---- */
 .menu {
-  position: absolute; right: 0; top: 58px; width: 240px; max-height: 320px; overflow: auto;
-  background: #fff; border: 1px solid #dde2ec; border-radius: 14px; padding: 6px;
-  box-shadow: 0 12px 32px rgba(16, 24, 40, .22);
+  position: absolute; right: 0; top: 48px; width: 272px; max-height: 360px; overflow: auto;
+  background: #fff; border: 1px solid #dde2ec; border-radius: 16px; padding: 6px;
+  box-shadow: 0 14px 36px rgba(16, 24, 40, .24);
 }
 .menu.left { right: auto; left: 0; }
-.menu.up { top: auto; bottom: 58px; }
+.menu.up { top: auto; bottom: 48px; }
 .menu.busy .items { opacity: .55; pointer-events: none; }
+.head {
+  border-radius: 12px; padding: 10px 12px 11px; margin-bottom: 6px; color: #fff;
+  background: linear-gradient(150deg, #1f2937, #111827);
+}
+.head[data-state="ok"] { background: linear-gradient(140deg, #14B8A6, #3B4FD8); }
+.head[data-state="warn"] { background: linear-gradient(140deg, #b45309, #92400e); }
+.head[data-state="bad"] { background: linear-gradient(140deg, #b91c1c, #7f1d1d); }
+.menu .head, .menu .head * { color: #fff; }
+.head-top { display: flex; align-items: center; gap: 8px; }
+.head-top strong { flex: 1; font-weight: 700; }
+.brand svg { display: block; width: 20px; height: 20px; border-radius: 6px; }
+.menu .head-status { margin-top: 8px; font-size: 10.5px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; opacity: .85; }
+.menu .head-name { font-size: 15px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .head-name:empty { display: none; }
+.menu .ip { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 6px; background: rgba(0, 0, 0, .22); font: 11.5px/1.5 ui-monospace, Menlo, monospace; }
+.menu .ip:empty { display: none; }
+/* on/off switch in the header */
+.sw { position: relative; width: 36px; height: 20px; flex: none; cursor: pointer; }
+.sw[hidden] { display: none; }
+.sw input { position: absolute; opacity: 0; width: 0; height: 0; }
+.sw span { position: absolute; inset: 0; border-radius: 20px; background: rgba(255, 255, 255, .3); transition: .15s; }
+.sw span::before { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: .15s; }
+.sw input:checked + span { background: rgba(255, 255, 255, .55); }
+.sw input:checked + span::before { transform: translateX(16px); }
+.sw input:focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
+.sw input:disabled + span { opacity: .5; }
 .menu .search {
-  display: block; width: 100%; margin: 2px 0 6px; padding: 7px 9px; border-radius: 8px;
-  border: 1px solid #dfe2e7; background: #fff; outline: none;
+  display: block; width: 100%; margin: 2px 0 6px; padding: 7px 10px; border-radius: 9px;
+  border: 1px solid #dde2ec; background: #fff; outline: none;
 }
 .menu .search[hidden], .loading[hidden], .nomatch[hidden], .item[hidden] { display: none; }
-.menu .search:focus { border-color: #0b7f78; }
+.menu .search:focus { border-color: #0b7f78; box-shadow: 0 0 0 3px rgba(20, 184, 166, .15); }
 .loading { display: flex; align-items: center; gap: 8px; padding: 8px; }
-.menu .loading-text, .menu .nomatch { color: #5f6b7a; font-size: 12px; }
+.menu .loading-text, .menu .nomatch { color: #5b6477; font-size: 12px; }
 .nomatch { padding: 8px; }
 .spin, .item.pending::after {
   width: 14px; height: 14px; border-radius: 50%; flex: none;
   border: 2px solid rgba(20, 184, 166, .25); border-top-color: #0b7f78; animation: rs-spin .8s linear infinite;
 }
 .item.pending::after { content: ""; margin-left: 6px; }
-.menu .score { margin-left: auto; min-width: 26px; text-align: center; font-size: 11px; font-weight: 600;
-  padding: 1px 6px; border-radius: 999px; background: #eef1f7; color: #5f6b7a; flex: none; }
-.menu .score.good { background: #e3f4e5; color: #1f6b25; }
-.menu .score.fair { background: #fff1d6; color: #8a5a00; }
-.menu .score.poor { background: #fde4e4; color: #a32020; }
-.fab.working .dot { background: #f9a825; animation: rs-pulse 1s ease-in-out infinite; }
-@keyframes rs-spin { to { transform: rotate(360deg); } }
-@keyframes rs-pulse { 50% { opacity: .35; } }
-.head { display: flex; justify-content: space-between; gap: 8px; padding: 8px 8px 8px; border-radius: 9px; background: linear-gradient(135deg, #14B8A6, #3B4FD8); margin-bottom: 6px; }
-.menu .head, .menu .head * { color: #fff; }
-.menu .ip { color: rgba(255, 255, 255, .85); font: 12px/1.4 ui-monospace, Menlo, monospace; }
+.items { display: grid; gap: 2px; }
 .item {
-  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: none;
-  padding: 8px; border-radius: 8px; cursor: pointer; font: inherit; color: inherit;
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; border: 1px solid transparent; background: none;
+  padding: 7px 8px; border-radius: 10px; cursor: pointer; font: inherit; color: inherit;
 }
 .item .name { display: grid; min-width: 0; flex: 1; }
 .item .title, .item .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .item .title { font-weight: 600; }
 .menu .item .sub { font-size: 11px; color: #5b6477; font-weight: 400; }
-.item::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 2px solid #b8c0cc; flex: none; }
-.menu .item.sel, .menu .item.sel * { font-weight: 600; }
-.item.sel { background: #e3f5f3; }
-.item.sel::before { background: #0b7f78; border-color: #0b7f78; }
+.item::before { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #c9d0dd; flex: none; box-sizing: border-box; }
+.item.sel { background: #e3f5f3; border-color: rgba(11, 127, 120, .3); }
+.item.sel::before { border-color: #0b7f78; background: radial-gradient(circle, #0b7f78 0 3px, transparent 3.5px); }
 .item:hover, .item:focus-visible { background: #f3f5f8; outline: none; }
-.menu .empty, .menu .err { padding: 8px; color: #5f6b7a; font-size: 12px; }
-.menu .err { color: #c62828; }
+.item.sel:hover { background: #d6f0ed; }
+.menu .score { margin-left: auto; min-width: 30px; text-align: center; font-size: 11px; font-weight: 700;
+  padding: 2px 7px; border-radius: 999px; background: #eef1f7; color: #5b6477; flex: none; }
+.menu .score.good { background: #e4f6ea; color: #15803d; }
+.menu .score.fair { background: #fdf1e2; color: #b45309; }
+.menu .score.poor { background: #fdeaea; color: #dc2626; }
+.menu .empty, .menu .err { padding: 8px; color: #5b6477; font-size: 12px; }
+.menu .err { color: #dc2626; }
+@keyframes rs-spin { to { transform: rotate(360deg); } }
+@keyframes rs-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .fab, .fab .dot, .spin { animation: none !important; transition: none !important; } }
 @media (prefers-color-scheme: dark) {
-  .menu, .menu * { color: #e7eaee; }
-  .menu .empty, .menu .item .sub { color: #98a2b5; }
+  .menu, .menu * { color: #e6eaf2; }
   .menu { background: #161b25; border-color: #2a3242; }
-  .item.sel { background: #10302d; }
-  .item:hover, .item:focus-visible { background: #2a2f38; }
-  .dot { border-color: #1e2229; }
-  .menu .search { background: #15181d; border-color: #2f3540; }
-  .menu .score { background: #2a2f38; color: #9aa5b3; }
-  .menu .score.good { background: #17361b; color: #7fd487; }
-  .menu .score.fair { background: #3a2c0c; color: #ffc766; }
-  .menu .score.poor { background: #3d1717; color: #ff8a8a; }
-  .menu .loading-text, .menu .nomatch { color: #9aa5b3; }
+  .fab.is-off { background: #1d2330; border-color: #2a3242; color: #98a2b5; }
+  .menu .search { background: #0d1117; border-color: #2a3242; }
+  .item::before { border-color: #3a4459; }
+  .item.sel { background: #10302d; border-color: rgba(45, 212, 191, .3); }
+  .item.sel::before { border-color: #2dd4bf; background: radial-gradient(circle, #2dd4bf 0 3px, transparent 3.5px); }
+  .item:hover, .item:focus-visible { background: #1d2330; }
+  .item.sel:hover { background: #12403b; }
+  .menu .item .sub, .menu .empty, .menu .loading-text, .menu .nomatch { color: #98a2b5; }
+  .menu .score { background: #1d2330; color: #98a2b5; }
+  .menu .score.good { background: #10291a; color: #4ade80; }
+  .menu .score.fair { background: #2f2410; color: #fbbf24; }
+  .menu .score.poor { background: #33171a; color: #f87171; }
 }`;
 
 // Start last: mount() uses ICON and CSS above, which must be defined first.
