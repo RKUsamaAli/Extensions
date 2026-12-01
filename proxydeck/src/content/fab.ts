@@ -17,7 +17,7 @@ function mount(): void {
   const root = host.attachShadow({ mode: "closed" });
   root.innerHTML = `<style>${CSS}</style>
     <button class="fab is-off" part="fab" aria-label="ProxyDeck: switch proxy" aria-haspopup="menu" aria-expanded="false">
-      <span class="fab-icon">${DECK}</span><span class="fab-label"></span>
+      <span class="fab-icon">${DECK}</span>
     </button>
     <div class="menu" role="menu" hidden>
       <div class="head" data-state="off">
@@ -40,7 +40,6 @@ function mount(): void {
   const items = root.querySelector<HTMLDivElement>(".items")!;
   const ipEl = root.querySelector<HTMLSpanElement>(".ip")!;
   const errEl = root.querySelector<HTMLDivElement>(".err")!;
-  const fabLabel = root.querySelector<HTMLSpanElement>(".fab-label")!;
   const head = root.querySelector<HTMLDivElement>(".head")!;
   const headStatus = root.querySelector<HTMLDivElement>(".head-status")!;
   const headName = root.querySelector<HTMLDivElement>(".head-name")!;
@@ -119,7 +118,6 @@ function mount(): void {
     const active = m.items.find((i) => i.id === m.activeId);
     // The button: a status pill with the proxy's name while on, a small round button while off.
     fab.className = "fab" + (m.enabled && active ? " tone-" + tone : " is-off") + (fab.classList.contains("working") ? " working" : "");
-    fabLabel.textContent = m.enabled && active ? active.name : "";
     fab.title = m.enabled && active ? `ProxyDeck: ${active.name} (${STATUS_TEXT[tone] ?? ""})` : "ProxyDeck: off";
     // Menu header: status, proxy, exit IP and the on/off switch.
     head.dataset.state = tone;
@@ -353,7 +351,7 @@ const CSS = `
 /* ---- the button: see-through pill; icon + border colour = status ---- */
 .fab {
   --st: #6b7280; position: relative; display: inline-flex; align-items: center; gap: 7px; height: 40px; max-width: 200px;
-  padding: 0 13px 0 6px; border: 2px solid color-mix(in srgb, var(--st) 90%, transparent); border-radius: 999px;
+  padding: 0; border: 2px solid color-mix(in srgb, var(--st) 90%, transparent); border-radius: 999px;
   cursor: pointer; touch-action: none; color: var(--st);
   background: rgba(255, 255, 255, .55); -webkit-backdrop-filter: blur(8px) saturate(1.4); backdrop-filter: blur(8px) saturate(1.4);
   box-shadow: 0 4px 14px rgba(16, 24, 40, .16); transition: background .15s, transform .15s, box-shadow .15s, border-color .2s, color .2s;
@@ -363,22 +361,23 @@ const CSS = `
 .fab.tone-ok { --st: #10b981; }
 .fab.tone-warn { --st: #f59e0b; }
 .fab.tone-bad { --st: #ef4444; }
-.fab.is-off { --st: #6b7280; width: 40px; padding: 0; justify-content: center; }
+.fab.is-off { --st: #6b7280; }
+/* Always a small round icon button (mobile: as little of the page as possible). */
+.fab { width: 36px; height: 36px; padding: 0; justify-content: center; gap: 0; }
+.fab-icon { width: 26px; height: 26px; }
 .fab-icon { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--st) 16%, transparent); color: var(--st); }
 .fab-icon svg { display: block; width: 18px; height: 18px; }
 .fab.is-off .fab-icon { background: none; }
-.fab .fab-label { font-weight: 650; font-size: 12.5px; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 150px; }
-.fab.is-off .fab-label { display: none; }
 .fab.working .fab-icon { animation: rs-pulse 1s ease-in-out infinite; }
 
 /* ---- the menu ---- */
 .menu {
-  position: absolute; right: 0; top: 48px; width: 272px; max-height: 360px; overflow: auto;
+  position: absolute; right: 0; top: 44px; width: min(272px, calc(100vw - 28px)); max-height: 360px; overflow: auto;
   background: #fff; border: 1px solid #dde2ec; border-radius: 16px; padding: 6px;
   box-shadow: 0 14px 36px rgba(16, 24, 40, .24);
 }
 .menu.left { right: auto; left: 0; }
-.menu.up { top: auto; bottom: 48px; }
+.menu.up { top: auto; bottom: 44px; }
 .menu.busy .items { opacity: .55; pointer-events: none; }
 .head {
   border-radius: 12px; padding: 10px 12px 11px; margin-bottom: 6px; color: #fff;
@@ -449,7 +448,6 @@ const CSS = `
   .menu { background: #161b25; border-color: #2a3242; }
   .fab { background: rgba(22, 27, 37, .55); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
   .fab:hover, .fab:focus-visible, .fab[aria-expanded="true"] { background: rgba(22, 27, 37, .9); }
-  .fab .fab-label { color: #e6eaf2; }
   .fab.is-off { --st: #98a2b5; }
   .menu .search { background: #0d1117; border-color: #2a3242; }
   .item::before { border-color: #3a4459; }
