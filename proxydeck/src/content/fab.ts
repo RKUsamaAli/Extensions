@@ -17,7 +17,7 @@ function mount(): void {
   const root = host.attachShadow({ mode: "closed" });
   root.innerHTML = `<style>${CSS}</style>
     <button class="fab is-off" part="fab" aria-label="ProxyDeck: switch proxy" aria-haspopup="menu" aria-expanded="false">
-      <span class="dot"></span><span class="fab-label"></span><span class="fab-power">${POWER}</span>
+      <span class="fab-icon">${DECK}</span><span class="fab-label"></span>
     </button>
     <div class="menu" role="menu" hidden>
       <div class="head" data-state="off">
@@ -40,7 +40,6 @@ function mount(): void {
   const items = root.querySelector<HTMLDivElement>(".items")!;
   const ipEl = root.querySelector<HTMLSpanElement>(".ip")!;
   const errEl = root.querySelector<HTMLDivElement>(".err")!;
-  const dot = root.querySelector<HTMLSpanElement>(".dot")!;
   const fabLabel = root.querySelector<HTMLSpanElement>(".fab-label")!;
   const head = root.querySelector<HTMLDivElement>(".head")!;
   const headStatus = root.querySelector<HTMLDivElement>(".head-status")!;
@@ -117,7 +116,6 @@ function mount(): void {
     place();
     last = m;
     const tone = !m.enabled ? "off" : m.status === "connected" ? "ok" : m.status === "connecting" || m.softError ? "warn" : "bad";
-    dot.className = "dot " + tone;
     const active = m.items.find((i) => i.id === m.activeId);
     // The button: a status pill with the proxy's name while on, a small round button while off.
     fab.className = "fab" + (m.enabled && active ? " tone-" + tone : " is-off") + (fab.classList.contains("working") ? " working" : "");
@@ -318,7 +316,7 @@ function mount(): void {
     window.__proxydeckFab = false;
   });
 
-  // Initial position and status dot.
+  // Initial position and status.
   const refresh = () =>
     void call({ type: "menu" }).then((m) => {
       if (m && !busy) render(m);
@@ -343,7 +341,8 @@ function mount(): void {
 // Its gradient ids are prefixed so they can't clash inside other SVGs.
 const ICON = ICON_SVG.replace(/id="([\w-]+)"/g, 'id="pdfab-$1"').replace(/url\(#([\w-]+)\)/g, "url(#pdfab-$1)");
 
-const POWER = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3v8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+/** Monochrome deck icon: two cards and a status light, drawn in the status colour. */
+const DECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="3" width="13" height="9" rx="2.2" fill="currentColor" opacity=".38" transform="rotate(-9 12 7.5)"/><rect x="3.5" y="8.5" width="17" height="12" rx="2.6" fill="currentColor"/><circle cx="8.2" cy="14.5" r="2" fill="#fff"/><rect x="11.5" y="13.4" width="6" height="2.2" rx="1.1" fill="#fff" opacity=".85"/></svg>';
 const STATUS_TEXT: Record<string, string> = { ok: "Protected", warn: "Checking", bad: "Problem", off: "Not protected" };
 
 const CSS = `
@@ -351,26 +350,26 @@ const CSS = `
 * { box-sizing: border-box; }
 .menu, .menu *, .fab { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #111827; }
 
-/* ---- the button: a status pill (on) or a small round button (off) ---- */
+/* ---- the button: see-through pill; icon + border colour = status ---- */
 .fab {
-  position: relative; display: inline-flex; align-items: center; gap: 7px; height: 40px; max-width: 190px;
-  padding: 0 14px 0 12px; border: 0; border-radius: 999px; cursor: pointer; touch-action: none; color: #fff;
-  background: linear-gradient(135deg, #14B8A6, #3B4FD8); box-shadow: 0 6px 18px rgba(16, 40, 80, .3);
-  opacity: .94; transition: opacity .15s, transform .15s, box-shadow .15s, background .2s;
+  --st: #6b7280; position: relative; display: inline-flex; align-items: center; gap: 7px; height: 40px; max-width: 200px;
+  padding: 0 13px 0 6px; border: 2px solid color-mix(in srgb, var(--st) 90%, transparent); border-radius: 999px;
+  cursor: pointer; touch-action: none; color: var(--st);
+  background: rgba(255, 255, 255, .55); -webkit-backdrop-filter: blur(8px) saturate(1.4); backdrop-filter: blur(8px) saturate(1.4);
+  box-shadow: 0 4px 14px rgba(16, 24, 40, .16); transition: background .15s, transform .15s, box-shadow .15s, border-color .2s, color .2s;
 }
-.fab:hover, .fab:focus-visible, .fab[aria-expanded="true"] { opacity: 1; transform: translateY(-1px); box-shadow: 0 10px 24px rgba(16, 40, 80, .35); }
-.fab:focus-visible { outline: 2px solid #14B8A6; outline-offset: 3px; }
-.fab.tone-ok { background: linear-gradient(135deg, #10B981, #0E9F8E 45%, #3B4FD8); }
-.fab.tone-warn { background: linear-gradient(135deg, #F59E0B, #D97706); }
-.fab.tone-bad { background: linear-gradient(135deg, #EF4444, #B91C1C); }
-.fab.is-off { width: 40px; padding: 0; justify-content: center; background: #ffffff; color: #5b6477; box-shadow: 0 4px 14px rgba(16, 24, 40, .22); border: 1px solid #dde2ec; }
-.fab .fab-label { font-weight: 650; font-size: 12.5px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.fab.is-off .fab-label, .fab.is-off .dot { display: none; }
-.fab .fab-power { display: none; color: inherit; }
-.fab.is-off .fab-power { display: grid; place-items: center; }
-.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, .3); }
-.fab.working .dot { animation: rs-pulse 1s ease-in-out infinite; }
-.fab.working.is-off .fab-power { animation: rs-pulse 1s ease-in-out infinite; }
+.fab:hover, .fab:focus-visible, .fab[aria-expanded="true"] { background: rgba(255, 255, 255, .9); transform: translateY(-1px); box-shadow: 0 8px 22px rgba(16, 24, 40, .22); }
+.fab:focus-visible { outline: 2px solid var(--st); outline-offset: 3px; }
+.fab.tone-ok { --st: #10b981; }
+.fab.tone-warn { --st: #f59e0b; }
+.fab.tone-bad { --st: #ef4444; }
+.fab.is-off { --st: #6b7280; width: 40px; padding: 0; justify-content: center; }
+.fab-icon { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--st) 16%, transparent); color: var(--st); }
+.fab-icon svg { display: block; width: 18px; height: 18px; }
+.fab.is-off .fab-icon { background: none; }
+.fab .fab-label { font-weight: 650; font-size: 12.5px; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 150px; }
+.fab.is-off .fab-label { display: none; }
+.fab.working .fab-icon { animation: rs-pulse 1s ease-in-out infinite; }
 
 /* ---- the menu ---- */
 .menu {
@@ -444,11 +443,14 @@ const CSS = `
 .menu .err { color: #dc2626; }
 @keyframes rs-spin { to { transform: rotate(360deg); } }
 @keyframes rs-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .fab, .fab .dot, .spin { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .fab, .fab-icon, .spin { animation: none !important; transition: none !important; } }
 @media (prefers-color-scheme: dark) {
   .menu, .menu * { color: #e6eaf2; }
   .menu { background: #161b25; border-color: #2a3242; }
-  .fab.is-off { background: #1d2330; border-color: #2a3242; color: #98a2b5; }
+  .fab { background: rgba(22, 27, 37, .55); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
+  .fab:hover, .fab:focus-visible, .fab[aria-expanded="true"] { background: rgba(22, 27, 37, .9); }
+  .fab .fab-label { color: #e6eaf2; }
+  .fab.is-off { --st: #98a2b5; }
   .menu .search { background: #0d1117; border-color: #2a3242; }
   .item::before { border-color: #3a4459; }
   .item.sel { background: #10302d; border-color: rgba(45, 212, 191, .3); }
