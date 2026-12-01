@@ -909,3 +909,4 @@ a.mini-row:hover { background: var(--hover); text-decoration: none; }
 @media (max-width: 640px) { .health-strip { grid-template-columns: repeat(3, 1fr); } .dash-two { grid-template-columns: 1fr; } .tl-badge { width: auto; } .tl-time { width: 2.75rem; } }
 .tl-time { width: 4.5rem; white-space: nowrap; }
 @media (max-width: 640px) { .tl-time { width: 3.75rem; font-size: 0.6875rem; } .tl-card { flex-wrap: wrap; } }
+.ic-sub-flex { display: flex; align-items: center; gap: 0.625rem; }

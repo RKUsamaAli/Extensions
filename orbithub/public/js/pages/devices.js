@@ -1,7 +1,7 @@
 // Devices: every browser signed in to an extension. Split layout like Proxies.
 import { get, del, qs } from "../api.js";
 import { el, toast, toastError, confirmDialog, fmtTime, ago, badge } from "../ui.js";
-import { ownerParam, ownerSelect, pageHead, showOwner, extName, EXTS } from "../state.js";
+import { state, ownerParam, ownerSelect, pageHead, isAdmin, extName, EXTS } from "../state.js";
 import { railCard, railTotals, splitLayout, detailHead, kvRows, markPicked } from "../layout.js";
 
 const DAY = 24 * 3600 * 1000;
@@ -24,10 +24,29 @@ export default async function devicesPage() {
     ? el("select", { "aria-label": "Extension", testid: "devices-ext" }, el("option", { value: "" }, "All extensions"), EXTS.map((x) => el("option", { value: x.id }, x.name)))
     : null;
   const totals = el("div");
+  // Admins: pick whose devices to see (same setting as the Owner select in the header).
+  const userSel = isAdmin()
+    ? el("select", { "aria-label": "User", testid: "devices-user" },
+      el("option", { value: "all" }, "All users"),
+      el("option", { value: "" }, `Me (${state.user.username})`),
+      state.users.filter((u) => u.id !== state.user.id).map((u) => el("option", { value: u.id }, u.username)))
+    : null;
+  const ownerBox = ownerSelect(() => { if (userSel) userSel.value = state.owner; load(); });
+  if (userSel) {
+    userSel.value = state.owner === "created" ? "all" : state.owner;
+    userSel.addEventListener("change", () => {
+      state.owner = userSel.value;
+      const head = ownerBox && ownerBox.querySelector("select");
+      if (head) head.value = state.owner;
+      picked = null;
+      layout.close();
+      load();
+    });
+  }
   const list = el("div", { class: "item-list", testid: "devices-list" });
   const count = el("span", { class: "hint" });
   const layout = splitLayout({
-    rail: [railCard("Find", search, status, extSel), totals],
+    rail: [railCard("Find", search, userSel, status, extSel), totals],
     main: [el("div", { class: "list-tools" }, el("strong", null, "Devices"), count), list,
       el("p", { class: "hint list-foot" }, "Your access allows a limited number of devices per extension: remove old ones to free a slot.")],
     emptyText: "Pick a device to see its details.",
@@ -47,7 +66,7 @@ export default async function devicesPage() {
     picked = r.id;
     markPicked(list, r.id);
     layout.open([
-      ...detailHead({ chip: extName(r.ext), title: r.name || "Unnamed device", sub: r.version ? "Version " + r.version : "", onClose: () => layout.close() }),
+      ...detailHead({ chip: extName(r.ext), title: r.name || "Unnamed device", sub: [r.ownerName, r.version ? "version " + r.version : ""].filter(Boolean).join(" · "), onClose: () => layout.close() }),
       el("div", { class: "d-score" },
         el("span", { class: "device-glyph big", "aria-hidden": "true" }, browserGlyph(r.name)),
         el("div", null, r.revoked ? badge("Removed", "bad") : badge("Active", "ok"),
@@ -57,7 +76,7 @@ export default async function devicesPage() {
         ["Version", r.version],
         ["Last seen", r.lastSeenAt ? fmtTime(r.lastSeenAt) : "never"],
         ["Added", fmtTime(r.createdAt)],
-        ["Owner", r.ownerName],
+        ["User", r.ownerName],
         ["Device ID", r.deviceId ? el("span", { class: "mono" }, r.deviceId) : ""],
       ]),
       r.revoked ? null : el("div", { class: "d-actions" }, el("button", { type: "button", class: "btn small danger", testid: "detail-remove", onclick: () => remove(r) }, "Remove device")),
@@ -70,7 +89,9 @@ export default async function devicesPage() {
       el("span", { class: "device-glyph", "aria-hidden": "true" }, browserGlyph(r.name)),
       el("div", { class: "ic-main" },
         el("div", { class: "ic-title" }, el("strong", null, r.name || "Unnamed device"), el("span", { class: "chip" }, extName(r.ext))),
-        el("div", { class: "ic-sub" }, [r.version ? "v" + r.version : "", showOwner() && r.ownerName ? r.ownerName : ""].filter(Boolean).join("  ·  "))),
+        el("div", { class: "ic-sub ic-sub-flex" },
+          r.ownerName ? el("span", { class: "owner-tag", title: "User" }, el("span", { class: "owner-avatar", "aria-hidden": "true" }, r.ownerName[0].toUpperCase()), r.ownerName) : null,
+          r.version ? el("span", null, "v" + r.version) : null)),
       el("div", { class: "ic-meta" },
         r.revoked ? badge("Removed", "bad") : badge(seenRecently ? "Active" : "Idle", seenRecently ? "ok" : "warn"),
         el("span", { class: "hint", title: fmtTime(r.lastSeenAt) }, r.lastSeenAt ? ago(r.lastSeenAt) : "never")),
@@ -110,7 +131,7 @@ export default async function devicesPage() {
   search.addEventListener("input", draw);
   status.addEventListener("change", draw);
   if (extSel) extSel.addEventListener("change", draw);
-  root.append(pageHead("Devices", ownerSelect(load)), layout.node);
+  root.append(pageHead("Devices", ownerBox), layout.node);
   await load();
   return root;
 }
