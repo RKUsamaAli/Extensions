@@ -1,3 +1,4 @@
+import { ownerLabel } from "../src/core/profile";
 import { describe, expect, it, vi } from "vitest";
 import { Hub, HubError, hubMessage, type HubStore, type HubTokens } from "../src/shared/hub";
 import {
@@ -330,11 +331,19 @@ describe("migration helpers", () => {
 });
 
 describe("server shapes", () => {
-  it("strips ownership fields and fixes types", () => {
+  it("keeps the owner (admins see every user's proxies), drops the rest, fixes types", () => {
     const item = { ...prof("x"), port: "8080" as unknown as number, ownerId: "u", ownerName: "ali", createdAt: 1, updatedAt: 2 };
     const p = toProfile(item);
-    expect(p).toEqual({ ...prof("x"), port: 8080 });
-    expect("ownerId" in p).toBe(false);
+    expect(p).toEqual({ ...prof("x"), port: 8080, ownerId: "u", ownerName: "ali" });
+    expect("createdAt" in p).toBe(false);
+    expect("ownerId" in toProfile(prof("y"))).toBe(false);
+    expect("ownerId" in profileBody(item)).toBe(false);
+  });
+
+  it("names the owner only for someone else's proxy", () => {
+    expect(ownerLabel({ ownerId: "u2", ownerName: "ali" }, "u1")).toBe("ali");
+    expect(ownerLabel({ ownerId: "u1", ownerName: "boss" }, "u1")).toBe("");
+    expect(ownerLabel({}, "u1")).toBe("");
   });
 
   it("sends every field but the id", () => {

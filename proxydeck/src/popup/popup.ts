@@ -1,7 +1,7 @@
 import type { ProxyProfile, RuntimeState } from "../core/types";
 import { formatAgo, formatDuration } from "../core/format";
 import { byBestScore, scoreBand } from "../core/score";
-import { displayName } from "../core/profile";
+import { displayName, ownerLabel } from "../core/profile";
 import { renderUsername, usesSession } from "../core/username";
 import { send, type AuthInfo, type Message } from "../shared/messages";
 import { renderAccount, renderSignIn } from "../shared/signin";
@@ -19,6 +19,7 @@ let lastState: RuntimeState | null = null;
 let lastScores: Record<string, number | null> = {};
 let lastUsed: Record<string, number> = {};
 let shownActive: string | null = null;
+let myId: string | null = null;
 let unsupported = false;
 let signedIn = false;
 
@@ -27,6 +28,7 @@ let panelUrl = "";
 
 function renderAuth(auth: AuthInfo): void {
   signedIn = auth.signedIn;
+  myId = auth.user?.id ?? null;
   panelUrl = auth.apiBase.replace(/\/+$/, "") + "/app#proxies";
   $("signin").hidden = signedIn;
   $("acctBtn").hidden = !signedIn;
@@ -143,7 +145,7 @@ function render(state: RuntimeState, profiles: ProxyProfile[]): void {
   // The active proxy always stays in the list. Best score first, so the
   // strongest proxies are at the top.
   const sorted = profiles
-    .filter((p) => !q || p.id === state.activeProfileId || displayName(p).toLowerCase().includes(q))
+    .filter((p) => !q || p.id === state.activeProfileId || `${displayName(p)} ${p.ownerName ?? ""}`.toLowerCase().includes(q))
     .sort(byBestScore<ProxyProfile>(lastScores, displayName));
   // The selected proxy is always the first card.
   const sel = sorted.findIndex((p) => p.id === state.activeProfileId);
@@ -221,7 +223,10 @@ function proxyItem(p: ProxyProfile, checked: boolean, state: RuntimeState): HTML
   const used = checked
     ? state.enabled && state.status === "connected" ? "● In use now" : "Selected"
     : lastUsed[p.id] ? `Used ${formatAgo(lastUsed[p.id])}` : "Not used yet";
-  b.append(top, el("span", "cname", displayName(p)), el("span", "cused", used));
+  const owner = ownerLabel(p, myId);
+  b.append(top, el("span", "cname", displayName(p)));
+  if (owner) b.append(el("span", "cowner", `👤 ${owner}`));
+  b.append(el("span", "cused", used));
   b.addEventListener("click", () => {
     if (!checked) void run({ type: "setActive", id: p.id });
   });

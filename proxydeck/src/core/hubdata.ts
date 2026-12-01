@@ -38,12 +38,14 @@ export function toProfile(item: ServerProxy): ProxyProfile {
     city: String(item.city ?? ""),
     sessionStart: Number(item.sessionStart) || 0,
     sessionEnd: Number(item.sessionEnd) || 0,
+    ...(item.ownerId ? { ownerId: String(item.ownerId) } : {}),
+    ...(item.ownerName ? { ownerName: String(item.ownerName) } : {}),
   };
 }
 
 /** Request body for create/update: every proxy field except the id. */
 export function profileBody(p: ProxyProfile): Omit<ProxyProfile, "id"> {
-  const { id: _id, ...rest } = toProfile(p);
+  const { id: _id, ownerId: _o, ownerName: _n, ...rest } = toProfile(p);
   return rest;
 }
 

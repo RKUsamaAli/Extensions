@@ -13,6 +13,9 @@ export interface ProxyProfile {
   city: string;
   sessionStart: number;
   sessionEnd: number;
+  /** Whose proxy it is (an admin sees every user's proxies). */
+  ownerId?: string;
+  ownerName?: string;
 }
 
 export type Status =

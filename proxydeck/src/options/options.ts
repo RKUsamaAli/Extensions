@@ -1,5 +1,5 @@
 import { formatAgo, formatDuration } from "../core/format";
-import { displayName } from "../core/profile";
+import { displayName, ownerLabel } from "../core/profile";
 import { scoreBand, scoreOf, type Score } from "../core/score";
 import type { LogEntry, ProxyProfile, ProxyStats } from "../core/types";
 import { send, type AuthInfo, type Message, type Reply } from "../shared/messages";
@@ -97,6 +97,8 @@ async function run(msg: Message): Promise<boolean> {
   enabled = reply.state.enabled;
   connected = reply.state.enabled && reply.state.status === "connected";
   $<HTMLInputElement>("fabToggle").checked = reply.settings.floatingButton;
+  $("allUsersRow").hidden = reply.auth.user?.role !== "admin";
+  $<HTMLInputElement>("allUsersToggle").checked = reply.settings.allUsers;
   await loadStats();
   renderList();
   renderLogFilter();
@@ -187,6 +189,8 @@ function row(p: ProxyProfile): HTMLLIElement {
     b.title = tip;
     title.append(b);
   }
+  const owner = ownerLabel(p, lastReply?.auth.user?.id);
+  if (owner) title.append(el("span", "badge idle owner", `👤 ${owner}`));
   main.append(title, el("div", "mono muted addr", `${p.scheme}://${p.host}:${p.port}`));
 
   const meta = el("div", "meta muted");
@@ -327,6 +331,11 @@ $("logFilter").addEventListener("change", () => void renderLogs());
 $<HTMLInputElement>("fabToggle").addEventListener("change", (e) => {
   const on = (e.target as HTMLInputElement).checked;
   void run({ type: "setSettings", settings: { floatingButton: on } });
+});
+
+$<HTMLInputElement>("allUsersToggle").addEventListener("change", (e) => {
+  const on = (e.target as HTMLInputElement).checked;
+  void run({ type: "setSettings", settings: { allUsers: on } });
 });
 
 let lastCheck = "";

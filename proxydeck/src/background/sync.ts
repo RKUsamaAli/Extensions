@@ -132,9 +132,12 @@ export function loadAll(force = false): Promise<void> {
       if (!force && loadedAt && Date.now() - loadedAt < STALE_MS) return;
       // Send what is waiting first so the reloaded lists include it.
       await flush().catch(() => {});
+      // Admins see every user's proxies (and their scores), unless they turned that off.
+      const admin = (await getSession()).auth?.user?.role === "admin";
+      const owner = admin && (await getLocal()).allUsers ? "?owner=all" : "";
       const [proxies, checks, logs] = await Promise.all([
-        hub.get<{ items: ServerProxy[] }>(`/${EXT}/proxies`),
-        hub.get<{ stats: Record<string, { results: CheckResult[] }> }>(`/${EXT}/checks`),
+        hub.get<{ items: ServerProxy[] }>(`/${EXT}/proxies${owner}`),
+        hub.get<{ stats: Record<string, { results: CheckResult[] }> }>(`/${EXT}/checks${owner}`),
         hub.get<{ items: LogEntry[] }>(`/${EXT}/logs?limit=${LOG_LIMIT}`),
       ]);
       const list = (proxies.items ?? []).map(toProfile);

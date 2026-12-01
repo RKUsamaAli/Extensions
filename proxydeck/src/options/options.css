@@ -91,3 +91,4 @@ label.inline { margin: 0; }
 .card > p.legend { margin-top: 12px; }
 #list:empty { display: none; }
 #logs:empty { display: none; }
+#list .badge.owner { color: var(--accent); background: var(--accent-soft); }

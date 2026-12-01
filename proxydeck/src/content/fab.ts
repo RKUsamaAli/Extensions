@@ -113,7 +113,7 @@ function mount(): void {
       b.className = "item" + (selected ? " sel" : "");
       b.setAttribute("role", "menuitemradio");
       b.setAttribute("aria-checked", String(selected));
-      b.dataset.name = label.toLowerCase();
+      b.dataset.name = (label + " " + (detail ?? "")).toLowerCase();
       const name = document.createElement("span");
       name.className = "name";
       const title = document.createElement("span");
@@ -158,7 +158,7 @@ function mount(): void {
     }
     // The proxy in use sits at the very top, above "Off"; the rest follow by score.
     const used = (item: MenuState["items"][number], on: boolean) =>
-      on ? (m.status === "connected" ? "In use now" : "Selected") : item.lastUsed ? `Used ${formatAgo(item.lastUsed)}` : "Not used yet";
+      (item.owner ? `${item.owner} · ` : "") + (on ? (m.status === "connected" ? "In use now" : "Selected") : item.lastUsed ? `Used ${formatAgo(item.lastUsed)}` : "Not used yet");
     const proxyRow = (item: MenuState["items"][number]) => {
       const on = m.enabled && item.id === m.activeId;
       row(item.name, on, () => void act({ type: "menuConnect", id: item.id }), item.score, used(item, on));

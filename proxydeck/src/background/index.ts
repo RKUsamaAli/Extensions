@@ -1,4 +1,4 @@
-import { displayName } from "../core/profile";
+import { displayName, ownerLabel } from "../core/profile";
 import { formatDuration } from "../core/format";
 import { testIdFromUrl } from "../core/pac";
 import { scoreOf, byBestScore } from "../core/score";
@@ -551,10 +551,14 @@ async function handle(msg: Message): Promise<Reply> {
         await syncFloatingButton(msg.settings.floatingButton);
         await setLocal({ floatingButton: msg.settings.floatingButton });
       }
+      if (typeof msg.settings.allUsers === "boolean") {
+        await setLocal({ allUsers: msg.settings.allUsers });
+        if (await isSignedIn()) await loadAll(true);
+      }
       break;
   }
-  const { floatingButton } = await getLocal();
-  const settings: Settings = { floatingButton };
+  const { floatingButton, allUsers } = await getLocal();
+  const settings: Settings = { floatingButton, allUsers };
   const auth = await authInfo();
   return {
     ok: true,
@@ -611,6 +615,7 @@ async function handlePage(msg: PageMessage): Promise<MenuReply> {
       throw new Error("Not allowed");
   }
   const { enabled, fabPos, lastUsed } = await getLocal();
+  const me = (await getSession()).auth?.user?.id;
   const profiles = signedIn ? await cachedProfiles() : [];
   const state = await runtimeState();
   const scoreMap = signedIn ? await scores() : {};
@@ -628,6 +633,7 @@ async function handlePage(msg: PageMessage): Promise<MenuReply> {
         name: displayName(p),
         score: scoreMap[p.id] ?? null,
         lastUsed: lastUsed[p.id] ?? null,
+        ...(ownerLabel(p, me) ? { owner: ownerLabel(p, me) } : {}),
       })),
       pos: fabPos,
     },

@@ -23,7 +23,7 @@ export interface MenuState {
   softError: boolean;
   exitIp: string | null;
   /** The selected proxy first, then best score first. lastUsed: ms timestamp or null. */
-  items: { id: string; name: string; score: number | null; lastUsed: number | null }[];
+  items: { id: string; name: string; score: number | null; lastUsed: number | null; owner?: string }[];
   pos: FabPos;
 }
 
@@ -43,6 +43,8 @@ export interface SupportInfo {
 
 export interface Settings {
   floatingButton: boolean;
+  /** Admins only: every user's proxies (true) or only their own. */
+  allUsers: boolean;
 }
 
 /** Messages any extension page may send. */

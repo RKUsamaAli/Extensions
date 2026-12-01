@@ -12,6 +12,8 @@ interface LocalData {
   enabled: boolean;
   activeProfileId: string | null;
   floatingButton: boolean;
+  /** Admins: show every user's proxies, not only their own. */
+  allUsers: boolean;
   /** On-page button position: which edge, and distance from the top in %. */
   fabPos: { side: "left" | "right"; top: number };
   /** OrbitHub server address. */
@@ -77,6 +79,7 @@ const LOCAL_DEFAULTS: LocalData = {
   enabled: false,
   activeProfileId: null,
   floatingButton: false,
+  allUsers: true,
   fabPos: { side: "right", top: 50 }, // CitaMate's button defaults to 70%: keep them apart
   apiBase: DEFAULT_API_BASE,
   deviceId: "",
