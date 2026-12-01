@@ -1,6 +1,6 @@
 // Activity: CitaMate logs, office sightings, ProxyDeck logs.
 import { get, del, qs } from "../api.js";
-import { el, table, toast, toastError, confirmDialog, fmtTime, ago, badge, drawer } from "../ui.js";
+import { el, table, toast, toastError, confirmDialog, fmtTime, ago, badge, drawer, skeletonCards, skeletonTiles, refreshing } from "../ui.js";
 import { jsonTree } from "../jsonview.js";
 import { ownerParam, ownerSelect, pageHead, showOwner, offers } from "../state.js";
 import { railCard, railTotals, splitLayout, detailHead, kvRows, groupByDay, markPicked } from "../layout.js";
@@ -184,13 +184,21 @@ export default async function activityPage() {
     }
   }
 
+  let shownTab = null;
   async function load() {
     const tab = TABS.find((t) => t.id === currentTab);
-    list.replaceChildren(el("div", { class: "detail-loading" }, el("span", { class: "spinner" }), " Loading…"));
+    // New tab / first load: skeleton timeline. Same tab again (owner change, after Clear): dim while reloading.
+    const fresh = shownTab !== tab.id;
+    if (fresh) {
+      list.replaceChildren(el("section", { class: "tl-day" }, el("span", { class: "skel w-40 skel-small" }), skeletonCards(8, { lead: "" })));
+      totals.replaceChildren(el("div", { class: "grid summary-grid" }, skeletonTiles(4)));
+    }
     let items = [];
     try {
-      items = (await get(tab.path + qs({ owner: ownerParam(), limit: 5000, ...(tab.query || {}) }))).items || [];
+      const fetchIt = () => get(tab.path + qs({ owner: ownerParam(), limit: 5000, ...(tab.query || {}) }));
+      items = (await (fresh ? fetchIt() : refreshing(list, fetchIt))).items || [];
     } catch (e) { toastError(e); }
+    shownTab = tab.id;
     items = items.slice().reverse(); // newest first
     items.forEach((r, i) => { r._key = `${r.t}-${i}`; });
 

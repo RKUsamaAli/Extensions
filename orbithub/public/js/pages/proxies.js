@@ -1,6 +1,6 @@
 // ProxyDeck proxies.
 import { get, post, put, del, qs } from "../api.js";
-import { el, table, scrollTable, skeletonTiles, drawer, confirmDialog, toast, toastError, field, input, select, formValues, fmtTime, badge, ago } from "../ui.js";
+import { el, table, scrollTable, skeletonTiles, skeletonDetail, drawer, confirmDialog, toast, toastError, field, input, select, formValues, fmtTime, badge, ago } from "../ui.js";
 import { scoreOf, scoreBand, SCORE_WINDOW } from "../proxyScore.js";
 import { ownerParam, ownerSelect, pageHead, showOwner, ownerField, ownerCell, defaultOwnerId, isAdmin } from "../state.js";
 import { parseProxyList } from "../proxyParse.js";
@@ -466,7 +466,7 @@ export default async function proxiesPage() {
     split.classList.add("has-detail");
     const my = ++detailSeq;
     detail.classList.add("open");
-    detail.replaceChildren(el("div", { class: "detail-loading" }, el("span", { class: "spinner" }), " Loading…"));
+    detail.replaceChildren(skeletonDetail());
     try {
       const c = await get("/proxydeck/checks" + qs({ owner: ownerParam(), proxyId: r.id }));
       if (my !== detailSeq) return;

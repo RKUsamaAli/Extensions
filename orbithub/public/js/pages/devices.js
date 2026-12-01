@@ -1,6 +1,6 @@
 // Devices: every browser signed in to an extension. Split layout like Proxies.
 import { get, del, qs } from "../api.js";
-import { el, toast, toastError, confirmDialog, fmtTime, ago, badge } from "../ui.js";
+import { el, toast, toastError, confirmDialog, fmtTime, ago, badge, skeletonCards, skeletonTiles, refreshing } from "../ui.js";
 import { state, ownerParam, ownerSelect, pageHead, isAdmin, extName, EXTS } from "../state.js";
 import { railCard, railTotals, splitLayout, detailHead, kvRows, markPicked } from "../layout.js";
 
@@ -112,10 +112,17 @@ export default async function devicesPage() {
     markPicked(list, picked);
   }
 
+  let loadedOnce = false;
   async function load() {
+    // First load: skeleton cards. Later (owner change, after Remove): dim the list while it reloads.
+    if (!loadedOnce) {
+      list.replaceChildren(...skeletonCards(6));
+      totals.replaceChildren(el("div", { class: "grid summary-grid" }, skeletonTiles(4)));
+    }
     try {
-      items = (await get("/devices" + qs({ owner: ownerParam() }))).items || [];
+      items = (await (loadedOnce ? refreshing(list, () => get("/devices" + qs({ owner: ownerParam() }))) : get("/devices" + qs({ owner: ownerParam() })))).items || [];
     } catch (e) { toastError(e); items = []; }
+    loadedOnce = true;
     const active = items.filter((r) => !r.revoked);
     totals.replaceChildren(railTotals([
       { value: items.length, label: "Devices", note: "all time" },

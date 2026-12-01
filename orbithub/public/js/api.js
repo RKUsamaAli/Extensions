@@ -94,7 +94,28 @@ export function goLogin(expired) {
 const SIGNED_OUT = new Set(["session_expired", "not_signed_in", "account_disabled", "account_pending", "device_revoked"]);
 
 /** Authenticated call: refresh once on an expired access token, retry once. */
+let inFlight = 0;
+let barTimer = 0;
+function track(delta) {
+  inFlight = Math.max(0, inFlight + delta);
+  if (typeof document === "undefined") return;
+  clearTimeout(barTimer);
+  if (inFlight > 0) barTimer = setTimeout(() => document.documentElement.classList.add("api-busy"), 150);
+  else document.documentElement.classList.remove("api-busy");
+}
+
+/** Authenticated call (with the top progress bar while it runs). */
 export async function api(method, path, body) {
+  track(1);
+  try {
+    return await apiCall(method, path, body);
+  } finally {
+    track(-1);
+  }
+}
+
+/** Authenticated call: refresh once on an expired access token, retry once. */
+async function apiCall(method, path, body) {
   if (!accessToken) {
     try { await refresh(); } catch (_) { goLogin(true); throw new ApiError(401, { code: "session_expired", message: "Please sign in again." }); }
   }

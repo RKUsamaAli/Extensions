@@ -101,11 +101,44 @@ export function skeletonRows(cols, n = 6) {
 /** Placeholder for a whole page while its data loads (title, toolbar, tiles, table). */
 export function skeletonPage() {
   return el("div", { class: "skel-page", role: "status", "aria-label": "Loading", testid: "page-skeleton" },
-    el("div", { class: "page-head" }, skel("skel-title")),
-    el("div", { class: "toolbar" }, skel("skel-input"), skel("skel-btn")),
-    el("div", { class: "table-wrap" }, el("table", null,
-      el("thead", null, el("tr", null, Array.from({ length: 5 }, () => el("th", null, skel("w-50"))))),
-      el("tbody", null, skeletonRows(5, 8)))));
+    el("div", { class: "page-head skel-head" }, el("div", { class: "page-title" }, skel("skel-title on-band"), skel("w-50 skel-small on-band"))),
+    el("div", { class: "px-split" },
+      el("aside", { class: "px-rail" },
+        el("div", { class: "rail-card" }, skel("w-40 skel-small"), skel("skel-input full"), skel("skel-input full")),
+        el("div", { class: "grid summary-grid" }, skeletonTiles(4))),
+      el("section", { class: "px-main" }, el("div", { class: "item-list" }, skeletonCards(7)))));
+}
+
+/** Placeholder cards for the card lists (Proxies, Devices, Activity). */
+export function skeletonCards(n = 6, { lead = "square" } = {}) {
+  return Array.from({ length: n }, (_, i) => el("div", { class: "item-card skel-card", "aria-hidden": "true" },
+    lead ? el("span", { class: "skel skel-lead " + lead }) : null,
+    el("div", { class: "ic-main" }, skel(["w-50", "w-60", "w-40"][i % 3] + " skel-line"), skel(["w-80", "w-70", "w-75"][i % 3] + " skel-small")),
+    el("span", { class: "skel skel-pill" }), el("span", { class: "skel skel-dot" })));
+}
+
+/** Placeholder for a details panel. */
+export function skeletonDetail() {
+  return el("div", { class: "skel-detail", role: "status", "aria-label": "Loading", testid: "detail-skeleton" },
+    skel("w-60 skel-line"), skel("w-40 skel-small"),
+    el("div", { class: "skel-box" }, el("span", { class: "skel skel-lead round" }), el("div", { class: "ic-main" }, skel("w-50 skel-line"), skel("w-70 skel-small"))),
+    el("div", { class: "skel-grid2" }, Array.from({ length: 4 }, () => el("div", { class: "skel-box small" }, skel("w-50 skel-small"), skel("w-70 skel-line")))),
+    Array.from({ length: 5 }, (_, i) => skel(["w-90", "w-75", "w-80", "w-60", "w-70"][i] + " skel-line")));
+}
+
+/**
+ * Runs promise-returning work while `node` shows it is refreshing (dimmed, with a
+ * shimmer bar on top); the old content stays visible until the new one arrives.
+ */
+export async function refreshing(node, work) {
+  node.classList.add("is-refreshing");
+  node.setAttribute("aria-busy", "true");
+  try {
+    return await work();
+  } finally {
+    node.classList.remove("is-refreshing");
+    node.removeAttribute("aria-busy");
+  }
 }
 
 /** Placeholder stat tiles. */

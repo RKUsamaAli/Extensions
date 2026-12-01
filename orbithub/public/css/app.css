@@ -910,3 +910,47 @@ a.mini-row:hover { background: var(--hover); text-decoration: none; }
 .tl-time { width: 4.5rem; white-space: nowrap; }
 @media (max-width: 640px) { .tl-time { width: 3.75rem; font-size: 0.6875rem; } .tl-card { flex-wrap: wrap; } }
 .ic-sub-flex { display: flex; align-items: center; gap: 0.625rem; }
+
+/* =====================================================================
+   Loading states: top progress bar, refreshing lists, card skeletons
+   ===================================================================== */
+/* Thin bar under the top bar while any request runs (shown after 150 ms). */
+html.api-busy .appbar::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden;
+  background: linear-gradient(90deg, transparent, var(--hero-a), #5ef0d0, transparent); background-size: 40% 100%; background-repeat: no-repeat;
+  animation: api-bar 1s ease-in-out infinite;
+}
+@keyframes api-bar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
+/* A list that is reloading keeps its content, dimmed, with a shimmer on top. */
+.is-refreshing { position: relative; pointer-events: none; }
+.is-refreshing > * { opacity: 0.5; transition: opacity 0.15s; }
+.is-refreshing::before {
+  content: ""; position: absolute; left: 0; right: 0; top: -0.5rem; height: 3px; border-radius: 3px; z-index: 3;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 35% 100%; background-repeat: no-repeat;
+  animation: api-bar 0.9s ease-in-out infinite;
+}
+
+/* Card skeletons */
+.skel-card { cursor: default; pointer-events: none; }
+.skel-card:hover { transform: none; border-color: var(--border); }
+.skel-lead { width: 2.25rem; height: 2.25rem; border-radius: 10px; flex: none; }
+.skel-lead.round { border-radius: 50%; width: 3rem; height: 3rem; }
+.skel-line { height: 0.875rem; }
+.skel.w-40 { width: 40%; }
+.skel-pill { width: 4.5rem; height: 1.25rem; border-radius: 999px; flex: none; }
+.skel-dot { width: 1.875rem; height: 1.875rem; border-radius: 50%; flex: none; }
+.skel-card .ic-main { gap: 0.5rem; }
+.skel-detail { display: flex; flex-direction: column; gap: 0.75rem; }
+.skel-box { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem; border-radius: 12px; background: var(--surface-2); }
+.skel-box.small { display: grid; gap: 0.5rem; background: none; border: 1px solid var(--border); }
+.skel-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.skel-input.full { width: 100%; }
+.skel-head { min-height: 6.5rem; }
+.skel.on-band { background: linear-gradient(90deg, rgba(255,255,255,.18) 25%, rgba(255,255,255,.32) 40%, rgba(255,255,255,.18) 60%); background-size: 300% 100%; }
+.skel-page .skel.on-band + .skel.on-band { margin-top: 0.75rem; }
+/* Skeleton rows inside the proxy card list look like cards too. */
+.proxy-list tbody tr.skel-row { pointer-events: none; }
+.proxy-list tbody tr.skel-row td { padding: 0.375rem 0; }
+.proxy-list tbody tr.skel-row td:nth-child(3) .skel { height: 0.875rem; }
+@media (prefers-reduced-motion: reduce) { html.api-busy .appbar::after, .is-refreshing::before { animation: none; background-position: 50% 0; } }

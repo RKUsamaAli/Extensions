@@ -1,7 +1,7 @@
 // Dashboard: key numbers on top, then proxy health + recent activity (left) and
 // access, the extension download and devices (right).
 import { get, qs } from "../api.js";
-import { el, entitlementBadge, ago, fmtTime, badge } from "../ui.js";
+import { el, entitlementBadge, ago, fmtTime, badge, refreshing } from "../ui.js";
 import { state, EXTS, extName, ownerParam, ownerSelect, pageHead, isAdmin, offers } from "../state.js";
 import { EXTENSIONS, latestOf } from "../extensions.js";
 import { scoreBand } from "../proxyScore.js";
@@ -113,7 +113,7 @@ export default async function dashboard() {
 
     root.textContent = "";
     root.append(
-      pageHead("Dashboard", ownerSelect(load)),
+      pageHead("Dashboard", ownerSelect(() => refreshing(root, load))),
       el("div", { class: "grid dash-tiles", testid: "stats" },
         tiles.map(([label, n, note, href, tone]) =>
           el("a", { class: "card stat" + (tone ? " " + tone : ""), href, testid: "stat" }, el("b", null, String(n ?? 0)), el("span", null, label), note ? el("small", null, note) : null))),
