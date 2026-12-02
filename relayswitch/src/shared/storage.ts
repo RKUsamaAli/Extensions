@@ -37,6 +37,12 @@ interface SessionData {
   /** The browser has proxy.settings but it never answers (e.g. Orion on iOS).
    * Remembered until the browser restarts so we don't wait again each time. */
   proxyUnresponsive: boolean;
+  /** The red status comes from the IP check or one site's error, not from the proxy
+   * login or setup: a page that loads through the proxy turns it green again.
+   * Any status change that doesn't set it clears it (see setSession). */
+  softError: boolean;
+  /** Last time a page loaded through the proxy (proof that it works). */
+  lastOkAt: number | null;
 
   // ---- server sign-in and cached server data ----
   accessToken: string | null;
@@ -86,6 +92,8 @@ const SESSION_DEFAULTS: SessionData = {
   testRun: null,
   testAuthTries: 0,
   proxyUnresponsive: false,
+  softError: false,
+  lastOkAt: null,
   accessToken: null,
   accessExpiresAt: null,
   auth: null,
@@ -153,6 +161,8 @@ export async function getSession(): Promise<SessionData> {
 }
 
 export async function setSession(patch: Partial<SessionData>): Promise<void> {
+  // A new status is a hard one unless the caller says otherwise.
+  if ("status" in patch && !("softError" in patch)) patch = { ...patch, softError: false };
   if (!hasSessionStorage()) {
     Object.assign(memorySession, patch);
     return;
@@ -279,5 +289,6 @@ export async function runtimeState(): Promise<RuntimeState> {
     exitIp: session.exitIp,
     checkedAt: session.checkedAt,
     latencyMs: session.latencyMs,
+    softError: session.status === "error" && session.softError,
   };
 }
