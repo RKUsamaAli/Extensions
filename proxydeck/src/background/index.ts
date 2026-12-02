@@ -5,6 +5,7 @@ import { scoreOf, byBestScore } from "../core/score";
 import type { ProxyProfile } from "../core/types";
 import { nextSession, renderUsername, usesSession } from "../core/username";
 import { MAX_AUTH_FAILURES } from "../shared/config";
+import { LoginChallenges, within } from "../core/auth";
 import type { MenuReply, Message, PageMessage, Reply, Settings, SupportInfo } from "../shared/messages";
 import {
   activeProfile,
@@ -124,6 +125,8 @@ async function assertCanProxy(): Promise<void> {
 
 // ---- Auth ----
 
+const challenges = new LoginChallenges();
+
 async function answerAuth(
   details: chrome.webRequest.WebAuthenticationChallengeDetails,
 ): Promise<chrome.webRequest.BlockingResponse> {
@@ -135,14 +138,29 @@ async function answerAuth(
   if (testId) return answerTestAuth(testId);
 
   const { enabled } = await getLocal();
-  const profile = await activeProfile();
+  let profile = await activeProfile();
+  // Browser just started: the proxy setting is still on from last time, but the proxies
+  // (with their logins) come from the server a moment later. Wait for them (up to 10 s)
+  // instead of cancelling the login, which showed as 407 errors or a login pop-up.
+  if (enabled && !profile) {
+    await within(loadAll(false), 10_000, undefined);
+    profile = await activeProfile();
+  }
   if (!enabled || !profile) return { cancel: true };
-  if (details.challenger.host.toLowerCase() !== profile.host.toLowerCase()) return {};
+  // While ProxyDeck is on, the browser uses only this one proxy, so the challenge is ours
+  // even when the browser names the proxy differently (an IP instead of the host name).
+  // Not answering here is what made the browser show its own login pop-up.
+  if (details.challenger.host.toLowerCase() !== profile.host.toLowerCase()) {
+    await log({ level: "info", event: "auth_host", ...who(profile), detail: `challenge from ${details.challenger.host}:${details.challenger.port}` });
+  }
 
   const session = await getSession();
-  const failures = session.authFailures + 1;
-  await setSession({ authFailures: failures });
-  if (failures > MAX_AUTH_FAILURES) {
+  // Only a second challenge for the SAME request means the login was refused; several
+  // requests asking at once is normal and must not switch the proxy off.
+  const refused = challenges.refused(details.requestId);
+  const failures = refused ? session.authFailures + 1 : session.authFailures;
+  if (refused) await setSession({ authFailures: failures });
+  if (failures >= MAX_AUTH_FAILURES) {
     await log({ level: "error", event: "auth_fail", ...who(profile) });
     await recordResult(profile.id, { t: Date.now(), ok: false, error: "Login failed", source: "use" });
     await turnOff("auth_failed", "Wrong username or password");
@@ -154,8 +172,8 @@ async function answerAuth(
       country: profile.country,
       city: profile.city,
     });
-    if (failures === 1) {
-      await log({ level: "info", event: "auth_sent", ...who(profile), detail: `user ${username}` });
+    if (refused) {
+      await log({ level: "warn", event: "auth_refused", ...who(profile), detail: `the proxy refused user ${username} (${failures}/${MAX_AUTH_FAILURES})` });
     }
     return { authCredentials: { username, password: profile.password } };
   } catch (err) {
