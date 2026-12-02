@@ -39,3 +39,23 @@ describe("recentlyOk", () => {
     expect(recentlyOk(null, 5_000)).toBe(false);
   });
 });
+
+import { LoginChallenges, within } from "../src/core/auth";
+describe("LoginChallenges", () => {
+  it("counts only a repeated challenge for the same request as refused", () => {
+    const c = new LoginChallenges();
+    expect(c.refused("r1", 0)).toBe(false);
+    expect(c.refused("r2", 1)).toBe(false); // many requests at once: fine
+    expect(c.refused("r3", 2)).toBe(false);
+    expect(c.refused("r1", 3)).toBe(true); // same request asked again: login refused
+  });
+  it("forgets old requests", () => {
+    const c = new LoginChallenges(1000);
+    c.refused("r1", 0);
+    expect(c.refused("r1", 5000)).toBe(false);
+  });
+  it("within() falls back after the timeout", async () => {
+    expect(await within(new Promise((r) => setTimeout(() => r("late"), 50)), 5, "fallback")).toBe("fallback");
+    expect(await within(Promise.resolve("ok"), 50, "fallback")).toBe("ok");
+  });
+});
