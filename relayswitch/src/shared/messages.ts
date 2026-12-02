@@ -26,6 +26,8 @@ export interface MenuState {
   enabled: boolean;
   activeId: string | null;
   status: RuntimeState["status"];
+  /** status "error" that clears itself (IP check / one site failed): shown amber, not red. */
+  softError: boolean;
   exitIp: string | null;
   items: { id: string; name: string; score: number | null }[];
   pos: FabPos;

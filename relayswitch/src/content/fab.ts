@@ -101,7 +101,7 @@ function mount(): void {
   function render(m: MenuState): void {
     pos = m.pos;
     place();
-    dot.className = "dot " + (m.enabled ? (m.status === "connected" ? "ok" : m.status === "connecting" ? "warn" : "bad") : "");
+    dot.className = "dot " + (m.enabled ? (m.status === "connected" ? "ok" : m.status === "connecting" || m.softError ? "warn" : "bad") : "");
     ipEl.textContent = m.enabled && m.exitIp ? m.exitIp : m.enabled ? "" : "Direct";
     const active = m.items.find((i) => i.id === m.activeId);
     fab.title = m.enabled && active ? `RelaySwitch: ${active.name}` : "RelaySwitch: off";

@@ -37,8 +37,10 @@ import {
 } from "./sync";
 import { cancelTests, runTests } from "./tester";
 import { checkExitIp } from "./ipcheck";
+import { isDirectUrl, recentlyOk, SITE_ERROR_GRACE_MS } from "../core/health";
+import { LoginChallenges, within } from "../core/auth";
 import { syncFloatingButton } from "./fab";
-import { applyProxy, clearProxy, controlProblem, forgetProxyLogin } from "./proxy";
+import { applyProxy, clearProxy, controlProblem, directHosts, forgetProxyLogin } from "./proxy";
 import { runBrowserCheck, type CheckStep } from "./diagnose";
 import { detectSupport, safeListen } from "./support";
 
@@ -81,7 +83,7 @@ safeListen("webRequest.onErrorOccurred", () =>
 
 safeListen("webRequest.onCompleted", () =>
   chrome.webRequest.onCompleted.addListener(
-    () => void resetAuthFailures(),
+    (details) => void onPageLoaded(details),
     { urls: ["<all_urls>"], types: ["main_frame"] },
   ), missingListener);
 
@@ -125,6 +127,8 @@ async function assertCanProxy(): Promise<void> {
 
 // ---- Auth ----
 
+const challenges = new LoginChallenges();
+
 async function answerAuth(
   details: chrome.webRequest.WebAuthenticationChallengeDetails,
 ): Promise<chrome.webRequest.BlockingResponse> {
@@ -136,14 +140,29 @@ async function answerAuth(
   if (testId) return answerTestAuth(testId);
 
   const { enabled } = await getLocal();
-  const profile = await activeProfile();
+  let profile = await activeProfile();
+  // Browser just started: the proxy setting is still on from last time, but the proxies
+  // (with their logins) come from the server a moment later. Wait for them (up to 10 s)
+  // instead of cancelling the login, which showed as 407 errors or a login pop-up.
+  if (enabled && !profile) {
+    await within(loadAll(false), 10_000, undefined);
+    profile = await activeProfile();
+  }
   if (!enabled || !profile) return { cancel: true };
-  if (details.challenger.host.toLowerCase() !== profile.host.toLowerCase()) return {};
+  // While RelaySwitch is on, the browser uses only this one proxy, so the challenge is ours
+  // even when the browser names the proxy differently (an IP instead of the host name).
+  // Not answering here is what made the browser show its own login pop-up.
+  if (details.challenger.host.toLowerCase() !== profile.host.toLowerCase()) {
+    await log({ level: "info", event: "auth_host", ...who(profile), detail: `challenge from ${details.challenger.host}:${details.challenger.port}` });
+  }
 
   const session = await getSession();
-  const failures = session.authFailures + 1;
-  await setSession({ authFailures: failures });
-  if (failures > MAX_AUTH_FAILURES) {
+  // Only a second challenge for the SAME request means the login was refused; several
+  // requests asking at once is normal and must not switch the proxy off.
+  const refused = challenges.refused(details.requestId);
+  const failures = refused ? session.authFailures + 1 : session.authFailures;
+  if (refused) await setSession({ authFailures: failures });
+  if (failures >= MAX_AUTH_FAILURES) {
     await log({ level: "error", event: "auth_fail", ...who(profile) });
     await recordResult(profile.id, { t: Date.now(), ok: false, error: "Login failed", source: "use" });
     await turnOff("auth_failed", "Wrong username or password");
@@ -155,8 +174,8 @@ async function answerAuth(
       country: profile.country,
       city: profile.city,
     });
-    if (failures === 1) {
-      await log({ level: "info", event: "auth_sent", ...who(profile), detail: `user ${username}` });
+    if (refused) {
+      await log({ level: "warn", event: "auth_refused", ...who(profile), detail: `the proxy refused user ${username} (${failures}/${MAX_AUTH_FAILURES})` });
     }
     return { authCredentials: { username, password: profile.password } };
   } catch (err) {
@@ -184,9 +203,31 @@ async function answerTestAuth(id: string): Promise<chrome.webRequest.BlockingRes
   }
 }
 
-async function resetAuthFailures(): Promise<void> {
-  const { authFailures } = await getSession();
-  if (authFailures !== 0) await setSession({ authFailures: 0 });
+/**
+ * A page loaded. When it came through the proxy (not a local address or the
+ * server, which bypass it), that proves the proxy works: remember when, and
+ * turn a soft error (failed IP check, one site's error) back to connected.
+ */
+async function onPageLoaded(details: chrome.webRequest.WebResponseCacheDetails): Promise<void> {
+  const s = await getSession();
+  if (s.authFailures !== 0) await setSession({ authFailures: 0 });
+  if (details.tabId < 0 || details.fromCache) return;
+  const { enabled } = await getLocal();
+  if (!enabled || isDirectUrl(details.url, await directHosts())) return;
+  const now = Date.now();
+  if (s.status === "error" && s.softError) {
+    await setSession({ lastOkAt: now, status: "connected", statusDetail: s.exitIp ? "" : "Pages are loading" });
+    const p = await activeProfile();
+    await log({ level: "info", event: "recovered", ...who(p), detail: "pages load through the proxy" });
+    // Counts as a working check for the score (the failed IP check counted against it).
+    if (p) await recordResult(p.id, { t: now, ok: true, source: "use" });
+    await updateBadge();
+    // Fill in the exit IP when the last check couldn't.
+    if (!s.exitIp) void runIpCheck();
+  } else if (!recentlyOk(s.lastOkAt, now, 10_000)) {
+    // Written at most every 10 s (storage writes on every page are wasteful).
+    await setSession({ lastOkAt: now });
+  }
 }
 
 // ---- Errors ----
@@ -201,12 +242,26 @@ const PROXY_ERRORS = new Set([
 
 const lastUseError = new Map<string, number>();
 
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+};
+
 async function onRequestError(details: chrome.webRequest.WebResponseErrorDetails): Promise<void> {
   if (!PROXY_ERRORS.has(details.error)) return;
   const { enabled } = await getLocal();
   if (!enabled) return;
   const profile = await activeProfile();
-  await setSession({ status: "error", statusDetail: details.error.replace("net::", "") });
+  const { lastOkAt, status } = await getSession();
+  // Pages loaded through this proxy moments ago: this one site failed, the proxy is fine.
+  if (status === "connected" && recentlyOk(lastOkAt, Date.now(), SITE_ERROR_GRACE_MS)) {
+    await log({ level: "warn", event: "site_error", ...who(profile), detail: `${details.error} · ${hostOf(details.url)}` });
+    return;
+  }
+  await setSession({ status: "error", softError: true, statusDetail: details.error.replace("net::", "") });
   if (profile && Date.now() - (lastUseError.get(profile.id) ?? 0) > 30_000) {
     lastUseError.set(profile.id, Date.now());
     await recordResult(profile.id, { t: Date.now(), ok: false, error: details.error.replace("net::", ""), source: "use" });
@@ -315,14 +370,20 @@ async function runIpCheck(): Promise<void> {
     await log({ level: "info", event: "ip_check", ...who(p), detail: `${ip} · ${formatDuration(latencyMs)}` });
     if (p) await recordResult(p.id, { t: Date.now(), ok: true, ms: latencyMs, ip, source: "use" });
   } catch (err) {
-    const { status } = await getSession();
-    // turnOff may already have set auth_failed during the check.
-    if (status !== "auth_failed") {
-      await setSession({ status: "error", statusDetail: errorText(err) });
-    }
+    const { status, lastOkAt } = await getSession();
     const p = await activeProfile();
     await log({ level: "warn", event: "ip_check_failed", ...who(p), detail: errorText(err) });
-    if (p) await recordResult(p.id, { t: Date.now(), ok: false, error: errorText(err), source: "use" });
+    // turnOff may already have set auth_failed (or off) during the check.
+    if (status === "auth_failed" || status === "off" || !(await getLocal()).enabled) {
+      // keep it
+    } else if (recentlyOk(lastOkAt, Date.now())) {
+      // Pages load through the proxy, only the IP services didn't answer: it works.
+      await setSession({ status: "connected", statusDetail: "Couldn't check the IP · pages are loading", exitIp: null, latencyMs: null });
+    } else {
+      // Soft: the next page that loads (or the retry every minute) turns it green.
+      await setSession({ status: "error", softError: true, statusDetail: errorText(err) });
+      if (p) await recordResult(p.id, { t: Date.now(), ok: false, error: errorText(err), source: "use" });
+    }
   }
   await updateBadge();
 }
@@ -371,6 +432,8 @@ function ensureReady(): Promise<void> {
     if (activeProfileId && !list.some((p) => p.id === activeProfileId)) {
       return turnOff("error", "This proxy was switched off or deleted in the web panel. Pick another one.");
     }
+    // A soft error (IP check / one site) is checked again every minute.
+    if (s.status === "error" && s.softError) return runIpCheck();
     const waiting = s.status === "error" && /retrying$/.test(s.statusDetail ?? "");
     if (s.status === "off" || waiting || (before.loadedAt === null && s.status !== "connected" && s.status !== "connecting")) {
       await turnOn().catch((err: unknown) => turnOff("error", errorText(err)));
@@ -584,6 +647,7 @@ async function handlePage(msg: PageMessage): Promise<MenuReply> {
       enabled,
       activeId: state.activeProfileId,
       status: state.status,
+      softError: !!state.softError,
       exitIp: state.exitIp,
       items: [...profiles].sort(byBestScore<ProxyProfile>(scoreMap, displayName)).map((p) => ({ id: p.id, name: displayName(p), score: scoreMap[p.id] ?? null })),
       pos: fabPos,
@@ -597,10 +661,12 @@ async function updateBadge(): Promise<void> {
   const { enabled } = await getLocal();
   const { status } = await getSession();
   const profile = await activeProfile();
-  const bad = status === "error" || status === "auth_failed" || status === "conflict";
-  const text = bad ? "!" : enabled ? ((profile ? displayName(profile)[0]?.toUpperCase() : undefined) ?? "ON") : "";
+  const { softError } = await getSession();
+  const soft = status === "error" && softError;
+  const bad = !soft && (status === "error" || status === "auth_failed" || status === "conflict");
+  const text = bad ? "!" : soft ? "…" : enabled ? ((profile ? displayName(profile)[0]?.toUpperCase() : undefined) ?? "ON") : "";
   await chrome.action.setBadgeText({ text });
-  await chrome.action.setBadgeBackgroundColor({ color: bad ? "#C62828" : "#2E7D32" });
+  await chrome.action.setBadgeBackgroundColor({ color: bad ? "#C62828" : soft ? "#B26A00" : "#2E7D32" });
 }
 
 function errorText(err: unknown): string {
