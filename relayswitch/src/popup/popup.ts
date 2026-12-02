@@ -132,9 +132,10 @@ function render(state: RuntimeState, profiles: ProxyProfile[]): void {
   );
 
   const active = profiles.find((p) => p.id === state.activeProfileId);
+  const soft = state.status === "error" && !!state.softError;
   $("statusText").textContent =
-    state.enabled && active && (state.status === "connected" || state.status === "connecting")
-      ? `${LABELS[state.status]} · ${displayName(active)}`
+    state.enabled && active && (state.status === "connected" || state.status === "connecting" || soft)
+      ? `${soft ? "Checking connection" : LABELS[state.status]} · ${displayName(active)}`
       : LABELS[state.status];
   $("ipLine").textContent = state.exitIp
     ? `Exit IP ${state.exitIp}${state.latencyMs !== null ? ` · ${formatDuration(state.latencyMs)}` : ""}`
@@ -146,7 +147,7 @@ function render(state: RuntimeState, profiles: ProxyProfile[]): void {
   const dot = $("dot");
   dot.className = "dot";
   if (state.status === "connected") dot.classList.add("ok");
-  else if (state.status === "connecting") dot.classList.add("warn");
+  else if (state.status === "connecting" || soft) dot.classList.add("warn");
   else if (state.status !== "off") dot.classList.add("bad");
 
   $("check").hidden = !state.enabled;
