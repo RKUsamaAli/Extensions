@@ -124,11 +124,15 @@ function createWebshare({ db, clock, cipher, users, audit, client, cacheMs = 10 
     }
 
     /**
-     * Usage for the last `days` days (1–90). A user may read their own; admins anyone's.
-     * -> { connected:false, reason } or { connected:true, source, label, from, to, bandwidthBytes, limitBytes,
-     *      requests, successful, failed, errorReasons[], lastRequestAt, daily[{ day, bytes, requests, failed }] }
+     * Usage for the current billing cycle (`days` = 'cycle', the default, like Webshare's dashboard)
+     * or the last 7–90 days. A user may read their own; admins anyone's.
+     * Cycle: the subscription's start_date…now; for a sub-user its bandwidth_use_start_date…now
+     * (the window its limit counts). The limit only applies to the cycle.
+     * -> { connected:false, reason } or { connected:true, source, label, period, from, to, cycleEnd,
+     *      bandwidthBytes, projectedBytes, limitBytes, requests, successful, failed, errorReasons[],
+     *      lastRequestAt, daily[{ day, bytes, requests, failed }] }
      */
-    async function usage(actor, userId, { days = 30 } = {}) {
+    async function usage(actor, userId, { days = 'cycle' } = {}) {
         const targetId = userId || actor.id;
         if (targetId !== actor.id && actor.role !== 'admin') throw E.forbidden('You can only see your own usage.');
         const user = users.get(targetId);
@@ -142,39 +146,61 @@ function createWebshare({ db, clock, cipher, users, audit, client, cacheMs = 10 
                     : 'Connect your Webshare API key in My account to see your usage.'
             };
         }
-        const n = Math.min(89, Math.max(1, Math.floor(Number(days)) || 30));
-        const to = clock.now();
-        const from = to - n * DAY;
+        const cycle = days === undefined || days === null || days === '' || days === 'cycle';
+        const n = cycle ? null : Math.min(89, Math.max(1, Math.floor(Number(days)) || 30));
         const iso = (t) => new Date(t).toISOString();
-        const key = `${src.kind}:${targetId}:${src.subuser || ''}:${n}`;
+        const key = `${src.kind}:${targetId}:${src.subuser || ''}:${cycle ? 'cycle' : n}`;
         const data = await cached(key, async () => {
-            const [agg, hourly, limitGb] = await Promise.all([
-                client.aggregate(src.token, { gte: iso(from), lte: iso(to), subuser: src.subuser }),
-                client.stats(src.token, { gte: iso(from), lte: iso(to), subuser: src.subuser }),
-                limitFor(src)
+            const to = clock.now();
+            let from = to - (n || 30) * DAY;
+            let cycleEnd = null;
+            let limitGb = null;
+            if (cycle) {
+                const c = await cycleOf(src);
+                from = c.from;
+                cycleEnd = c.end;
+                limitGb = c.limitGb;
+            }
+            from = Math.max(from, to - 89 * DAY); // Webshare keeps 90 days of stats
+            const range = { gte: iso(from), lte: iso(to), subuser: src.subuser };
+            const [agg, hourly, projected] = await Promise.all([
+                client.aggregate(src.token, range),
+                client.stats(src.token, range),
+                cycle && cycleEnd && cycleEnd > to
+                    ? client.aggregate(src.token, { gte: iso(from), lte: iso(cycleEnd), subuser: src.subuser }).then((a) => Number(a && a.bandwidth_projected) || null).catch(() => null)
+                    : null
             ]);
-            return { agg: agg || {}, hourly: Array.isArray(hourly) ? hourly : (hourly && hourly.results) || [], limitGb };
+            return { from, to, cycleEnd, limitGb, projected, agg: agg || {}, hourly: Array.isArray(hourly) ? hourly : (hourly && hourly.results) || [] };
         });
         const byDay = new Map();
-        for (let t = from; t <= to + 1; t += DAY) byDay.set(iso(t).slice(0, 10), { day: iso(t).slice(0, 10), bytes: 0, requests: 0, failed: 0 });
+        const dayOf = (t) => iso(t).slice(0, 10);
+        for (let t = Date.parse(dayOf(data.from)); t <= data.to; t += DAY) byDay.set(dayOf(t), { day: dayOf(t), bytes: 0, requests: 0, failed: 0 });
         for (const h of data.hourly) {
             if (!h || h.is_projected) continue;
-            const d = byDay.get(iso(Date.parse(h.timestamp)).slice(0, 10));
+            const t = Date.parse(h.timestamp);
+            if (!(t >= data.from - 3600e3 && t <= data.to)) continue;
+            const d = byDay.get(dayOf(t));
             if (!d) continue;
             d.bytes += Number(h.bandwidth_total) || 0;
             d.requests += Number(h.requests_total) || 0;
             d.failed += Number(h.requests_failed) || 0;
         }
         const a = data.agg;
-        return {
+        const used = Number(a.bandwidth_total) || 0;
+        const limitBytes = data.limitGb ? Math.round(data.limitGb * GB) : null;
+        const base = {
             connected: true,
             source: src.kind,
             label: src.label,
-            days: n,
-            from,
-            to,
-            bandwidthBytes: Number(a.bandwidth_total) || 0,
-            limitBytes: data.limitGb ? Math.round(data.limitGb * GB) : null,
+            period: cycle ? 'cycle' : 'days',
+            days: cycle ? Math.max(1, Math.round((data.to - data.from) / DAY)) : n,
+            from: data.from,
+            to: data.to,
+            cycleEnd: data.cycleEnd,
+            bandwidthBytes: used,
+            projectedBytes: data.projected && data.projected > used ? data.projected : null,
+            limitBytes,
+            remainingBytes: limitBytes ? Math.max(0, limitBytes - used) : null,
             requests: Number(a.requests_total) || 0,
             successful: Number(a.requests_successful) || 0,
             failed: Number(a.requests_failed) || 0,
@@ -185,6 +211,31 @@ function createWebshare({ db, clock, cipher, users, audit, client, cacheMs = 10 
             lastRequestAt: a.last_request_sent_at ? Date.parse(a.last_request_sent_at) || null : null,
             daily: [...byDay.values()]
         };
+        if (actor.role === 'admin') return base;
+        // Customers see their usage only: no failures or error reasons.
+        const { successful, failed, errorReasons, ...forUser } = base;
+        forUser.daily = base.daily.map(({ day, bytes, requests }) => ({ day, bytes, requests }));
+        return forUser;
+    }
+
+    /** The current cycle: { from, end, limitGb } (sub-user: its own limit window and limit). */
+    async function cycleOf(src) {
+        const now = clock.now();
+        const fallback = { from: now - 30 * DAY, end: null, limitGb: null };
+        if (src.kind === 'subuser') {
+            const list = await cached('subusers', () => client.subusers(src.token));
+            const s = list.find((x) => String(x.id) === String(src.subuser));
+            if (!s) return fallback;
+            let from = Date.parse(s.bandwidth_use_start_date || s.stats_start_date);
+            let end = Date.parse(s.bandwidth_use_end_date || s.stats_end_date);
+            // A start date in the past whose window already ended: step forward in 30-day cycles.
+            while (Number.isFinite(end) && end <= now) { from = end; end += 30 * DAY; }
+            return { from: Number.isFinite(from) && from < now ? from : fallback.from, end: Number.isFinite(end) ? end : null, limitGb: s.proxy_limit > 0 ? s.proxy_limit : null };
+        }
+        const [sub, limitGb] = await Promise.all([client.subscription(src.token).catch(() => null), limitFor(src)]);
+        const from = sub ? Date.parse(sub.start_date) : NaN;
+        const end = sub ? Date.parse(sub.end_date) : NaN;
+        return { from: Number.isFinite(from) && from < now ? from : fallback.from, end: Number.isFinite(end) ? end : null, limitGb };
     }
 
     /** Bandwidth limit in GB (null = unlimited / unknown): the sub-user's, or the active plan's. */

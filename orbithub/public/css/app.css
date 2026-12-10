@@ -1031,3 +1031,7 @@ html.api-busy .appbar::after {
 .ws-head > .mini-main { flex: 1 1 12rem; }
 .ws-key-form > input { flex: 1 1 14rem; }
 .ws-key-form > input { width: auto; }
+.ws-left { margin: -0.25rem 0 0; }
+.ws-note { padding: 0.5rem 0.75rem; border-radius: var(--radius); font-size: 0.8125rem; }
+.ws-note.warn { background: var(--warn-soft); color: var(--warn); }
+.ws-usage .mini-main .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

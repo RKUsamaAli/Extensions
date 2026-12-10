@@ -48,6 +48,11 @@ function createWebshareClient({ fetchImpl = globalThis.fetch, base = DEFAULT_BAS
     return {
         profile: (token) => request(token, '/api/v2/profile/'),
         plans: (token) => all(token, '/api/v2/subscription/plan/'),
+        /** The current subscription: start_date / end_date = the billing cycle (30 days). */
+        subscription: async (token) => {
+            const r = await request(token, '/api/v2/subscription/');
+            return r && Array.isArray(r.results) ? r.results[0] || null : r;
+        },
         subusers: (token) => all(token, '/api/v2/subuser/'),
         /** One summary object for the period. */
         aggregate: (token, { gte, lte, subuser } = {}) => request(token, '/api/v2/stats/aggregate/', { subuser, query: { timestamp__gte: gte, timestamp__lte: lte } }),

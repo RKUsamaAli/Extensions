@@ -47,7 +47,7 @@ function dataRoutes(services) {
     });
 
     // ------------------------------------------- office availability (shared) ----
-    cm.get('/availability', (req, res) => res.json(availability.overview({ days: req.query.days })));
+    cm.get('/availability', (req, res) => res.json(availability.overview({ days: req.query.days || 'cycle' })));
     // One row per province + trámite of everyone's active entries; checks need one of your own entries.
     cm.get('/check-queue', (req, res) => res.json({ items: availability.queue(req.actor, profiles.list({ ownerId: null }, { activeOnly: true })) }));
     cm.post('/check-queue/claim', (req, res) => {

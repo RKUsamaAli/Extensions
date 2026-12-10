@@ -2,6 +2,7 @@
 // dashboard, My account and the user overview. Keys are never shown back, only "…last4".
 import { get, put, del, qs } from "./api.js";
 import { el, toast, badge, ago, fmtDate, setBusy } from "./ui.js";
+import { isAdmin } from "./state.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const svg = (tag, attrs = {}) => {
@@ -52,7 +53,7 @@ export function keyCard({ title, intro, status, path, testid, onChange }) {
       draw(next);
       onChange && onChange(next);
     } }, "Disconnect") : null;
-    box.replaceChildren(
+    box.replaceChildren(...[
       el("div", { class: "row ws-key-head" }, el("h2", null, title), el("span", { class: "spacer" }),
         st.connected ? badge("Connected", "ok") : badge("Not connected")),
       el("p", { class: "hint" }, intro),
@@ -61,7 +62,7 @@ export function keyCard({ title, intro, status, path, testid, onChange }) {
         st.email ? el("span", { class: "hint" }, st.email) : null,
         el("span", { class: "spacer" }), disconnect) : null,
       err, form,
-      el("p", { class: "hint small" }, "Find it in Webshare → Dashboard → API keys. The key is stored encrypted and only used to read usage."));
+      el("p", { class: "hint small" }, "Find it in Webshare → Dashboard → API keys. The key is stored encrypted and only used to read usage.")].filter(Boolean));
   };
   draw(status || { connected: false });
   return box;
@@ -99,7 +100,7 @@ function dailyChart(daily) {
       const hit = svg("rect", { x: i * step, y: 0, width: step, height: H - bottom, class: "ws-hit" });
       hit.addEventListener("pointerenter", () => {
         tip.replaceChildren(el("strong", null, dayLabel(d)), el("span", null, fmtBytes(d.bytes)),
-          el("span", { class: "hint" }, `${d.requests.toLocaleString()} requests${d.failed ? ` · ${d.failed.toLocaleString()} failed` : ""}`));
+          el("span", { class: "hint" }, `${d.requests.toLocaleString()} requests${d.failed != null && d.failed ? ` · ${d.failed.toLocaleString()} failed` : ""}`));
         tip.hidden = false;
         tip.style.left = Math.max(0, Math.min(W - 150, (i + 0.5) * step - 75)) + "px";
         hit.classList.add("on");
@@ -110,62 +111,85 @@ function dailyChart(daily) {
     if (n) chart.append(text({ x: 0, y: H - 4, "text-anchor": "start" }, dayLabel(daily[0])), text({ x: W, y: H - 4, "text-anchor": "end" }, dayLabel(daily[n - 1])));
     wrap.replaceChildren(chart, tip);
   }
+  const hasFailed = daily.some((d) => d.failed != null);
   const ro = new ResizeObserver((es) => draw(Math.floor(es[0].contentRect.width)));
   ro.observe(wrap);
   const table = el("details", { class: "ws-table" }, el("summary", null, "Show as table"),
     el("table", { class: "table compact" },
-      el("thead", null, el("tr", null, el("th", null, "Day"), el("th", null, "Bandwidth"), el("th", null, "Requests"), el("th", null, "Failed"))),
+      el("thead", null, el("tr", null, el("th", null, "Day"), el("th", null, "Bandwidth"), el("th", null, "Requests"), hasFailed ? el("th", null, "Failed") : null)),
       el("tbody", null, daily.slice().reverse().filter((d) => d.requests || d.bytes).map((d) =>
-        el("tr", null, el("td", null, d.day), el("td", null, fmtBytes(d.bytes)), el("td", null, d.requests.toLocaleString()), el("td", null, d.failed.toLocaleString()))))));
+        el("tr", null, el("td", null, d.day), el("td", null, fmtBytes(d.bytes)), el("td", null, d.requests.toLocaleString()), hasFailed ? el("td", null, d.failed.toLocaleString()) : null)))));
   return el("div", null, wrap, table);
 }
 
 /**
- * Usage panel for a user (null = me). `compact` hides the chart's table and errors.
- * Shows a hint (with `emptyAction`) when nothing is connected.
+ * Usage panel for a user (null = me). Default period: the current billing cycle, like
+ * Webshare's dashboard. Customers get usage only (used, left, reset date, requests);
+ * the server adds failures and error reasons for admins only.
  */
 export function usagePanel(userId = null, { emptyAction = null, testid = "ws-usage" } = {}) {
   const root = el("div", { class: "ws-usage", testid });
-  let days = 30;
+  let days = "cycle";
   async function load() {
     root.replaceChildren(el("div", { class: "ws-loading" }, el("span", { class: "skel line" }), el("span", { class: "skel block" })));
     let u;
     try {
       u = await get("/webshare/usage" + qs({ user: userId || "", days }));
     } catch (ex) {
-      root.replaceChildren(el("p", { class: "hint bad-text", testid: testid + "-error" }, ex.message));
+      root.replaceChildren(el("p", { class: "hint", testid: testid + "-error" }, "Usage is not available right now. Please try again later."), isAdmin() ? el("p", { class: "hint small" }, ex.message) : "");
       return;
     }
     if (!u.connected) {
       root.replaceChildren(el("p", { class: "hint", testid: testid + "-empty" }, u.reason), emptyAction || "");
       return;
     }
-    const pct = u.limitBytes ? Math.min(100, (u.bandwidthBytes / u.limitBytes) * 100) : null;
-    const tone = pct === null ? "" : pct >= 90 ? "bad" : pct >= 75 ? "warn" : "";
-    const failPct = u.requests ? (u.failed / u.requests) * 100 : 0;
+    const cycle = u.period === "cycle";
+    const pctRaw = u.limitBytes ? (u.bandwidthBytes / u.limitBytes) * 100 : null;
+    const over = pctRaw !== null && pctRaw > 100;
+    const tone = pctRaw === null ? "" : pctRaw >= 100 ? "bad" : pctRaw >= 80 ? "warn" : "";
+    const resets = cycle && u.cycleEnd ? u.cycleEnd : null;
+    const daysLeft = resets ? Math.max(0, Math.ceil((resets - Date.now()) / 86400000)) : null;
+    const admin = Array.isArray(u.errorReasons);
     const range = el("div", { class: "seg ws-range", role: "group", "aria-label": "Period" },
-      [7, 30, 89].map((d) => el("button", { type: "button", class: "seg-btn" + (d === days ? " on" : ""), "aria-pressed": String(d === days), onclick: () => { days = d; load(); } }, d === 89 ? "90 days" : d + " days")));
-    const meter = el("div", { class: "ws-meter " + tone, role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(pct || 0)), "aria-label": "Bandwidth used" }, el("span"));
-    meter.firstChild.style.width = (pct ?? 0) + "%";
-    root.replaceChildren(
+      [["cycle", "This cycle"], ["7", "7 days"], ["30", "30 days"], ["89", "90 days"]].map(([v, t]) =>
+        el("button", { type: "button", class: "seg-btn" + (String(days) === v ? " on" : ""), "aria-pressed": String(String(days) === v), testid: "ws-range-" + v, onclick: () => { days = v; load(); } }, t)));
+    const meter = el("div", { class: "ws-meter " + tone, role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(Math.min(100, pctRaw || 0))), "aria-label": "Bandwidth used" }, el("span"));
+    meter.firstChild.style.width = Math.min(100, pctRaw ?? 0) + "%";
+    const periodText = cycle ? `this billing cycle (since ${fmtDate(u.from)})` : `the last ${u.days} days`;
+    const tiles = admin
+      ? [
+          [u.requests.toLocaleString(), "requests"],
+          [u.requests ? ((u.successful / u.requests) * 100).toFixed(1) + "%" : "—", "success rate"],
+          [u.failed.toLocaleString(), "failed", u.requests && u.failed / u.requests >= 0.05 ? "bad-text" : ""],
+        ]
+      : [
+          [u.requests.toLocaleString(), "requests"],
+          u.limitBytes && cycle ? [fmtBytes(u.remainingBytes), "left this cycle"] : null,
+          daysLeft !== null ? [String(daysLeft), daysLeft === 1 ? "day until reset" : "days until reset"] : null,
+        ].filter(Boolean);
+    root.replaceChildren(...[
       el("div", { class: "row ws-head" },
-        el("div", { class: "mini-main" }, el("strong", null, u.label), el("span", { class: "hint" }, { own: "Own Webshare key", subuser: "Webshare sub-user", account: "Whole Webshare account" }[u.source] + (u.lastRequestAt ? " · last request " + ago(u.lastRequestAt) : ""))),
+        el("div", { class: "mini-main" }, el("strong", null, u.label), el("span", { class: "hint" }, { own: "Own Webshare key", subuser: "Webshare sub-user", account: "Whole Webshare account" }[u.source] + (u.lastRequestAt ? " · last used " + ago(u.lastRequestAt) : ""))),
         el("span", { class: "spacer" }), range),
       el("div", { class: "ws-hero" },
         el("b", { testid: testid + "-used" }, fmtBytes(u.bandwidthBytes)),
-        el("span", { class: "hint" }, u.limitBytes ? ` of ${fmtBytes(u.limitBytes)} limit · ${Math.round(pct)}%` : ` used in the last ${u.days} days · no limit`)),
-      u.limitBytes ? meter : null,
-      el("div", { class: "health-strip ws-strip" },
-        el("div", null, el("b", null, u.requests.toLocaleString()), el("span", { class: "hint" }, "requests")),
-        el("div", null, el("b", null, u.successful.toLocaleString()), el("span", { class: "hint" }, "successful")),
-        el("div", null, el("b", { class: failPct >= 5 ? "bad-text" : "" }, u.failed.toLocaleString()), el("span", { class: "hint" }, `failed${u.requests ? ` · ${failPct.toFixed(1)}%` : ""}`))),
-      el("h3", null, `Bandwidth per day (last ${u.days} days)`),
+        el("span", { class: "hint" }, u.limitBytes && cycle ? ` of ${fmtBytes(u.limitBytes)} · ${Math.round(pctRaw)}%` : ` used in ${periodText}`)),
+      u.limitBytes && cycle ? meter : null,
+      u.limitBytes && cycle ? el("p", { class: "hint ws-left", testid: testid + "-left" },
+        over ? `Limit reached: ${fmtBytes(u.bandwidthBytes - u.limitBytes)} over` : `${fmtBytes(u.remainingBytes)} left`,
+        resets ? ` · resets ${fmtDate(resets)}` : "") : null,
+      cycle && !u.limitBytes ? el("p", { class: "hint ws-left" }, "No bandwidth limit" + (resets ? ` · cycle ends ${fmtDate(resets)}` : "")) : null,
+      admin && u.projectedBytes && u.limitBytes && u.projectedBytes > u.limitBytes && !over
+        ? el("div", { class: "ws-note warn" }, `At this pace about ${fmtBytes(u.projectedBytes)} will be used by ${fmtDate(resets)}, more than the ${fmtBytes(u.limitBytes)} limit.`)
+        : null,
+      el("div", { class: "health-strip ws-strip" }, tiles.map(([v, label, cls]) => el("div", null, el("b", { class: cls || "" }, v), el("span", { class: "hint" }, label)))),
+      el("h3", null, cycle ? "Bandwidth per day (this cycle)" : `Bandwidth per day (last ${u.days} days)`),
       dailyChart(u.daily),
-      u.errorReasons.length ? el("h3", null, "Top errors") : null,
-      u.errorReasons.length ? el("div", { class: "mini-list" }, u.errorReasons.map((e) =>
+      admin && u.errorReasons.length ? el("h3", null, "Top errors (admins only)") : null,
+      admin && u.errorReasons.length ? el("div", { class: "mini-list" }, u.errorReasons.map((e) =>
         el("div", { class: "mini-row static", title: e.howToFix || "" },
-          el("div", { class: "mini-main" }, el("strong", { class: "mono" }, e.reason), el("span", { class: "hint" }, e.howToFix || (e.httpStatus ? "HTTP " + e.httpStatus : ""))),
-          el("span", { class: "hint" }, e.count.toLocaleString())))) : null);
+          el("div", { class: "mini-main" }, el("strong", { class: "mono" }, e.reason), el("span", { class: "hint ellipsis" }, e.howToFix || (e.httpStatus ? "HTTP " + e.httpStatus : ""))),
+          el("span", { class: "hint" }, e.count.toLocaleString())))) : null].filter(Boolean));
   }
   load();
   return root;
