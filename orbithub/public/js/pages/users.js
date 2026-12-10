@@ -1,4 +1,5 @@
 // Admin: users, approval, roles, expiry dates (entitlements).
+import { usagePanel, subuserPicker } from "../webshare.js";
 import { get, post, put, del, qs } from "../api.js";
 import { el, table, drawer, confirmDialog, toast, toastError, field, input, select, fmtTime, ago, badge, entitlementBadge, toDateInput, fromDateInput } from "../ui.js";
 import { state, EXTS, pageHead, offers, extName } from "../state.js";
@@ -101,6 +102,15 @@ export async function openUserView(u, onChange) {
     });
   }
 
+  const wsBox = el("div", { class: "stack", testid: "uv-ws" });
+  async function loadWebshare() {
+    if (!offers("proxydeck")) return;
+    const usage = el("div");
+    const draw = () => usage.replaceChildren(usagePanel(u.id, { testid: "uv-ws-usage" }));
+    wsBox.replaceChildren(await subuserPicker(u, draw), usage);
+    draw();
+  }
+
   const ents = u.role === "admin" ? [el("p", { class: "hint" }, "Admin: every extension, no expiry.")] : EXTS.map((x) => {
     const e = (u.entitlements || []).find((y) => y.ext === x.id);
     return el("div", { class: "mini-row static" }, el("div", { class: "mini-main" }, el("strong", null, x.name), el("span", { class: "hint" }, e ? `up to ${e.maxDevices} device${e.maxDevices === 1 ? "" : "s"}` : "no access")), e ? entitlementBadge(e) : badge("No access"));
@@ -116,10 +126,12 @@ export async function openUserView(u, onChange) {
       offers("proxydeck") ? el("div", { class: "row uv-sec" }, el("h3", null, "Proxies"), proxyCount, el("span", { class: "spacer" }), el("button", { type: "button", class: "btn small primary", testid: "uv-give-btn", onclick: giveProxies }, "Give proxies")) : null,
       offers("proxydeck") ? proxiesBox : null,
       el("div", { class: "row uv-sec" }, el("h3", null, "Devices"), deviceCount),
-      devicesBox),
+      devicesBox,
+      offers("proxydeck") ? el("div", { class: "row uv-sec" }, el("h3", null, "Webshare usage")) : null,
+      offers("proxydeck") ? wsBox : null),
     onSave: () => { if (changed && onChange) onChange(); },
   });
-  await Promise.all([loadProxies(), loadDevices()]).catch(toastError);
+  await Promise.all([loadProxies(), loadDevices(), loadWebshare()]).catch(toastError);
 }
 
 const ROLES = [{ value: "user", text: "User" }, { value: "admin", text: "Admin" }];

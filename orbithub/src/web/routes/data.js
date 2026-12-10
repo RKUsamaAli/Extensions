@@ -161,6 +161,17 @@ function dataRoutes(services) {
         res.json({ ok: true });
     });
 
+    // ------------------------------------------------------------- webshare ----
+    // Usage statistics only. Keys are never sent back (only the last 4 characters).
+    const wsPanelOnly = panelOnly(services.config, 'Webshare stats');
+    const ws = express.Router();
+    ws.use(wsPanelOnly);
+    ws.get('/status', (req, res) => res.json(services.webshare.myStatus(req.actor)));
+    ws.put('/token', async (req, res) => res.json(await services.webshare.setMyToken(req.actor, (req.body || {}).token)));
+    ws.delete('/token', (req, res) => res.json(services.webshare.removeMyToken(req.actor)));
+    ws.get('/usage', async (req, res) => res.json(await services.webshare.usage(req.actor, req.query.user || null, { days: req.query.days })));
+    r.use('/webshare', ws);
+
     // ------------------------------------------------------------ dashboard ----
     r.get('/dashboard', (req, res) => res.json(services.dashboard(req.actor, scopeOf(req))));
 

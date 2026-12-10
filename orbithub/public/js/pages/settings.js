@@ -1,9 +1,10 @@
 import { get, put } from "../api.js";
 import { el, field, toast, showFormError, busySubmit } from "../ui.js";
-import { EXTS, pageHead } from "../state.js";
+import { EXTS, pageHead, offers } from "../state.js";
+import { keyCard } from "../webshare.js";
 
 export default async function settingsPage() {
-  const { values: v } = await get("/admin/settings");
+  const [{ values: v }, wsKey] = await Promise.all([get("/admin/settings"), offers("proxydeck") ? get("/admin/webshare/key").catch(() => null) : null]);
   const err = el("div", { class: "form-error", hidden: true, role: "alert" });
   const allowSignup = el("input", { type: "checkbox", name: "allowSignup", checked: !!v.allowSignup, testid: "settings-allowSignup" });
   const retention = el("input", { type: "number", name: "logRetentionDays", min: 1, max: 3650, value: v.logRetentionDays ?? 90, testid: "settings-logRetentionDays" });
@@ -57,5 +58,12 @@ export default async function settingsPage() {
       showFormError(form, err, ex);
     }
   }, "Saving…"));
-  return el("div", null, pageHead("Settings"), form);
+  const wsCard = wsKey ? keyCard({
+    title: "Webshare",
+    intro: "Your Webshare API key. Used only to read usage: the whole account on your dashboard, and per user once you link them to a Webshare sub-user (Users → View).",
+    status: wsKey,
+    path: "/admin/webshare/key",
+    testid: "settings-ws-key",
+  }) : null;
+  return el("div", null, pageHead("Settings"), wsCard, form);
 }

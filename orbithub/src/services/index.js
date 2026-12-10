@@ -15,11 +15,13 @@ const { createActivity } = require('./activity');
 const { createConfigStore } = require('./config');
 const { createAvailability } = require('./availability');
 const { createDevices } = require('./devices');
+const { createWebshare } = require('./webshare');
+const { createWebshareClient } = require('../lib/webshare');
 const { setEnabledExts } = require('../lib/util');
 
 const systemClock = { now: () => Date.now() };
 
-function createServices({ db, config, clock = systemClock, checkProxy }) {
+function createServices({ db, config, clock = systemClock, checkProxy, webshareFetch }) {
     setEnabledExts(config.enabledExts);
     const cipher = cipherFor(config);
     const jwt = createJwt({ secret: config.appSecret, audience: config.publicUrl });
@@ -34,6 +36,10 @@ function createServices({ db, config, clock = systemClock, checkProxy }) {
     const activity = createActivity({ db, clock, onLog: profiles.noteActivity, onSighting: availability.noteSighting });
     const configStore = createConfigStore({ db, clock, audit });
     const devices = createDevices({ db, clock, audit });
+    const webshare = createWebshare({
+        db, clock, cipher, users, audit,
+        client: createWebshareClient({ base: config.webshareApiBase, ...(webshareFetch ? { fetchImpl: webshareFetch } : {}) })
+    });
 
     /** Deletes old logs/checks/sightings and dead sign-in sessions. -> counts */
     function maintenance() {
@@ -83,7 +89,7 @@ function createServices({ db, config, clock = systemClock, checkProxy }) {
         return out;
     }
 
-    return { db, config, clock, cipher, jwt, audit, settings, users, auth, profiles, proxies, activity, availability, configStore, devices, maintenance, expiringSoon, dashboard };
+    return { db, config, clock, cipher, jwt, audit, settings, users, auth, profiles, proxies, activity, availability, configStore, devices, webshare, maintenance, expiringSoon, dashboard };
 }
 
 module.exports = { createServices, systemClock };

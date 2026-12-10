@@ -46,6 +46,8 @@ function loadConfig(env = process.env) {
         allowedExtensionIds: list(env.ALLOWED_EXTENSION_IDS),
         /** Extensions this server offers, e.g. "proxydeck". Empty = all of them. */
         enabledExts: list(env.ENABLED_EXTS),
+        /** Webshare API base (usage statistics). Tests point it at a fake server. */
+        webshareApiBase: env.WEBSHARE_API_BASE || 'https://proxy.webshare.io',
         loginMaxFailures: int(env.LOGIN_MAX_FAILURES, 10),
         loginWindowMin: int(env.LOGIN_WINDOW_MINUTES, 15),
         apiRateLimitRpm: int(env.API_RATE_LIMIT_RPM, 600),
