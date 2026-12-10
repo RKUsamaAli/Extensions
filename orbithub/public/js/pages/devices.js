@@ -48,7 +48,7 @@ export default async function devicesPage() {
   const layout = splitLayout({
     rail: [railCard("Find", search, userSel, status, extSel), totals],
     main: [el("div", { class: "list-tools" }, el("strong", null, "Devices"), count), list,
-      el("p", { class: "hint list-foot" }, "Your access allows a limited number of devices per extension: remove old ones to free a slot.")],
+      el("p", { class: "hint list-foot" }, "To add a device, install the extension on it and sign in with your account. Your access allows a limited number of devices per extension: remove ones you no longer use to free a slot.")],
     emptyText: "Pick a device to see its details.",
     testid: "device-detail",
   });

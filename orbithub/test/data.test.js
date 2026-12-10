@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { makeServices, addUser, DAY } = require('./helpers');
+const { makeServices, addUser, DAY, adminOf, mkProxy } = require('./helpers');
 const { normalizeProfile } = require('../src/services/profiles');
 const { normalizeProxy } = require('../src/services/proxies');
 const { scopeFor } = require('../src/services/ownership');
@@ -110,25 +110,28 @@ test('proxy normalization', () => {
 
 test('proxies: password encrypted, kept when omitted on update, owner rules', () => {
     const { s, admin, ali, sara } = setup();
-    const p = s.proxies.create(ali, { name: 'DE', scheme: 'socks5', host: '1.2.3.4', port: 1080, usernameTemplate: 'u-{session}', password: 'pw-secret' });
+    const p = mkProxy(s, ali, { name: 'DE', scheme: 'socks5', host: '1.2.3.4', port: 1080, usernameTemplate: 'u-{session}', password: 'pw-secret' });
     assert.equal(p.password, 'pw-secret');
     assert.ok(!JSON.stringify(s.db.prepare('SELECT * FROM proxies').all()).includes('pw-secret'));
-    const u = s.proxies.update(ali, p.id, { name: 'DE2', scheme: 'socks5', host: '1.2.3.4', port: 1080 });
+    const u = s.proxies.update(adminOf(s), p.id, { name: 'DE2', scheme: 'socks5', host: '1.2.3.4', port: 1080 });
     assert.equal(u.password, 'pw-secret');
     assert.equal(u.name, 'DE2');
-    assert.equal(s.proxies.update(ali, p.id, { host: '1.2.3.4', port: 1080, password: '' }).password, '');
-    assert.equal(codeOf(() => s.proxies.update(sara, p.id, { host: 'x', port: 1 })), 'not_found');
+    assert.equal(s.proxies.update(adminOf(s), p.id, { host: '1.2.3.4', port: 1080, password: '' }).password, '');
+    assert.equal(codeOf(() => s.proxies.update(sara, p.id, { host: 'x', port: 1 })), 'forbidden');
+    assert.equal(codeOf(() => s.proxies.update(ali, p.id, { host: 'x', port: 1 })), 'forbidden', 'not even the owner');
     assert.equal(s.proxies.list(scopeFor(sara)).length, 0);
     assert.equal(s.proxies.list(scopeFor(admin, 'all')).length, 1);
-    assert.equal(s.proxies.bulkCreate(ali, [{ host: 'a', port: 1 }, { host: 'b', port: 2 }]).items.length, 2);
+    assert.equal(s.proxies.bulkCreate(adminOf(s), [{ host: 'a', port: 1 }, { host: 'b', port: 2 }], ali.id).items.length, 2);
+    assert.equal(codeOf(() => s.proxies.bulkCreate(ali, [{ host: 'z', port: 1 }])), 'forbidden', 'users only use proxies');
+    assert.equal(codeOf(() => s.proxies.create(ali, { host: 'z', port: 1 })), 'forbidden');
     s.proxies.remove(admin, p.id);
     assert.equal(s.proxies.count(scopeFor(ali)), 2);
 });
 
 test('proxy checks: own proxies only, last 50 per proxy, de-duplicated by client id, cascade on delete', () => {
     const { s, ali, sara } = setup();
-    const p = s.proxies.create(ali, { host: 'h', port: 1 });
-    const theirs = s.proxies.create(sara, { host: 'h', port: 2 });
+    const p = mkProxy(s, ali, { host: 'h', port: 1 });
+    const theirs = mkProxy(s, sara, { host: 'h', port: 2 });
     const base = s.clock.now();
     const items = Array.from({ length: 60 }, (_, i) => ({ proxyId: p.id, t: base + i, ok: i % 2 === 0, ms: 100 + i, source: 'test' }));
     assert.equal(s.proxies.addChecks(ali, items), 60);
@@ -139,7 +142,7 @@ test('proxy checks: own proxies only, last 50 per proxy, de-duplicated by client
     assert.equal(st[p.id].results[49].ms, 159);
     assert.equal(st[theirs.id], undefined);
     assert.equal(s.proxies.addChecks(ali, [{ id: 'c1', proxyId: p.id, ok: true }, { id: 'c1', proxyId: p.id, ok: true }]), 1);
-    s.proxies.remove(ali, p.id);
+    s.proxies.remove(adminOf(s), p.id);
     assert.equal(s.db.prepare('SELECT COUNT(*) FROM proxy_checks').pluck().get(), 0);
 });
 
@@ -182,7 +185,7 @@ test('citamate logs and sightings: de-duplicated, filtered, ordered, cleared', (
 
 test('maintenance deletes old logs, checks, sightings and dead sessions', () => {
     const { s, ali } = setup();
-    const p = s.proxies.create(ali, { host: 'h', port: 1 });
+    const p = mkProxy(s, ali, { host: 'h', port: 1 });
     const old = s.clock.now() - 100 * DAY;
     s.activity.addLogs(ali, [{ id: 'old', t: old }, { id: 'new', t: s.clock.now() }]);
     s.activity.addSightings(ali, [{ id: 'old', t: old }]);
@@ -218,7 +221,7 @@ test('users: validation, conflicts, self-protection, entitlements', () => {
 test('deleting a user deletes their data', () => {
     const { s, admin, ali } = setup();
     s.profiles.create(ali, entry('a'));
-    s.proxies.create(ali, { host: 'h', port: 1 });
+    mkProxy(s, ali, { host: 'h', port: 1 });
     s.users.remove(ali.id, admin);
     assert.equal(s.profiles.list(scopeFor(admin, 'all')).length, 0);
     assert.equal(s.proxies.list(scopeFor(admin, 'all')).length, 0);
@@ -270,9 +273,9 @@ test('dashboard counts are scoped', () => {
 
 test('proxies page: server-side score, filter, sort, paging and a summary of all proxies', () => {
     const { s, ali, sara } = setup();
-    const mk = (name) => s.proxies.create(ali, { name, host: 'h', port: 80 });
+    const mk = (name) => mkProxy(s, ali, { name, host: 'h', port: 80 });
     const fast = mk('fast'), slow = mk('slow'), broken = mk('broken'), never = mk('never');
-    s.proxies.create(sara, { name: 'not mine', host: 'h', port: 1 });
+    mkProxy(s, sara, { name: 'not mine', host: 'h', port: 1 });
     const t = s.clock.now();
     const checks = [];
     for (let i = 0; i < 20; i++) {
@@ -363,29 +366,31 @@ test('admin creates entries and proxies for a user, sees what they created, and 
 
 test('proxies: switch off/on and delete in bulk; the extension list hides switched-off ones', () => {
     const { s, ali, sara } = setup();
-    const a = s.proxies.create(ali, { name: 'a', host: 'h', port: 1 });
-    const b = s.proxies.create(ali, { name: 'b', host: 'h', port: 2 });
-    const theirs = s.proxies.create(sara, { name: 'x', host: 'h', port: 3 });
+    const a = mkProxy(s, ali, { name: 'a', host: 'h', port: 1 });
+    const b = mkProxy(s, ali, { name: 'b', host: 'h', port: 2 });
+    const theirs = mkProxy(s, sara, { name: 'x', host: 'h', port: 3 });
     assert.equal(a.enabled, true);
-    assert.deepEqual(s.proxies.bulkAction(ali, [a.id, theirs.id, 'junk'], 'disable'), { changed: 1 }, 'only own rows change');
+    assert.equal(codeOf(() => s.proxies.bulkAction(ali, [a.id], 'disable')), 'forbidden', 'users only use proxies');
+    assert.deepEqual(s.proxies.bulkAction(adminOf(s), [a.id, 'junk'], 'disable'), { changed: 1 });
+    void theirs;
     assert.deepEqual(s.proxies.list(scopeFor(ali), { enabledOnly: true }).map((p) => p.name), ['b']);
     assert.equal(s.proxies.list(scopeFor(ali)).length, 2, 'the panel still lists it');
     const pg = s.proxies.page(scopeFor(ali), { limit: 10, filter: 'disabled' });
     assert.deepEqual(pg.items.map((p) => p.name), ['a']);
     assert.equal(pg.summary.disabled, 1);
-    s.proxies.bulkAction(ali, [a.id], 'enable');
+    s.proxies.bulkAction(adminOf(s), [a.id], 'enable');
     assert.equal(s.proxies.list(scopeFor(ali), { enabledOnly: true }).length, 2);
-    assert.deepEqual(s.proxies.bulkAction(ali, [a.id, b.id], 'delete'), { changed: 2 });
+    assert.deepEqual(s.proxies.bulkAction(adminOf(s), [a.id, b.id], 'delete'), { changed: 2 });
     assert.equal(s.proxies.list(scopeFor(sara)).length, 1);
-    assert.throws(() => s.proxies.bulkAction(ali, [], 'explode'), (e) => e.code === 'validation_error');
+    assert.throws(() => s.proxies.bulkAction(adminOf(s), [], 'explode'), (e) => e.code === 'validation_error');
 });
 
 test('proxies: server check renders the username, runs the checker and stores "server" checks', async () => {
     const seen = [];
     const s = makeServices({ checkProxy: async (p) => { seen.push(p); return p.host === 'good' ? { ok: true, ms: 120, ip: '198.51.100.9' } : { ok: false, error: 'No answer in 10 s' }; } });
     const ali = addUser(s, 'ali');
-    const good = s.proxies.create(ali, { name: 'g', host: 'good', port: 80, usernameTemplate: 'u-{country}-s-{session}', country: 'es', password: 'pw', sessionStart: 5, sessionEnd: 5 });
-    const bad = s.proxies.create(ali, { name: 'b', host: 'bad', port: 80 });
+    const good = mkProxy(s, ali, { name: 'g', host: 'good', port: 80, usernameTemplate: 'u-{country}-s-{session}', country: 'es', password: 'pw', sessionStart: 5, sessionEnd: 5 });
+    const bad = mkProxy(s, ali, { name: 'b', host: 'bad', port: 80 });
     const res = await s.proxies.serverCheck(ali, [good.id, bad.id]);
     assert.deepEqual(res.map((r) => [r.name, r.ok, r.ip || r.error]), [['g', true, '198.51.100.9'], ['b', false, 'No answer in 10 s']]);
     assert.deepEqual(seen[0], { scheme: 'http', host: 'good', port: 80, username: 'u-es-s-5', password: 'pw' });

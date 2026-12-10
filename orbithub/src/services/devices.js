@@ -43,7 +43,16 @@ function createDevices({ db, clock, audit }) {
         return db.prepare(`SELECT COUNT(*) FROM devices d WHERE ${s.where.replace('d.owner_id', 'd.user_id')} AND d.revoked = 0`).pluck().get(...s.params);
     }
 
-    return { list, revoke, countActive };
+    /** Per user: { active, total } devices (admin Users page). */
+    function countsByUser() {
+        const out = {};
+        for (const r of db.prepare('SELECT user_id AS id, SUM(CASE WHEN revoked = 0 THEN 1 ELSE 0 END) AS active, COUNT(*) AS total FROM devices GROUP BY user_id').all()) {
+            out[r.id] = { active: r.active || 0, total: r.total };
+        }
+        return out;
+    }
+
+    return { list, revoke, countActive, countsByUser };
 }
 
 module.exports = { createDevices };

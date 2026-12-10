@@ -9,7 +9,12 @@ function adminRoutes(services) {
     const { users, settings, configStore, audit } = services;
     const ctx = (req) => ({ ip: req.ip });
 
-    r.get('/users', (_req, res) => res.json({ items: users.list() }));
+    // Each user with counts for the Users page: proxies (own + shared with them) and devices.
+    r.get('/users', (_req, res) => {
+        const px = services.proxies.countsByUser();
+        const dv = services.devices.countsByUser();
+        res.json({ items: users.list().map((u) => ({ ...u, proxies: px[u.id] || { own: 0, shared: 0 }, devices: dv[u.id] || { active: 0, total: 0 } })) });
+    });
     r.post('/users', (req, res) => {
         const u = users.create(req.body || {}, req.actor, ctx(req));
         res.status(201).json({ item: users.adminUser(u) });

@@ -2,7 +2,7 @@
 import { get, post, put, del, qs } from "../api.js";
 import { el, table, scrollTable, skeletonTiles, skeletonDetail, drawer, confirmDialog, toast, toastError, field, input, select, formValues, fmtTime, badge, ago } from "../ui.js";
 import { scoreOf, scoreBand, SCORE_WINDOW } from "../proxyScore.js";
-import { ownerParam, ownerSelect, pageHead, showOwner, ownerField, ownerCell, defaultOwnerId, isAdmin } from "../state.js";
+import { state, ownerParam, ownerSelect, pageHead, showOwner, ownerField, ownerCell, defaultOwnerId, isAdmin, userPicker } from "../state.js";
 import { parseProxyList } from "../proxyParse.js";
 
 const SCHEMES = [
@@ -26,6 +26,7 @@ function passwordField(value) {
 
 function openEditor(p, onDone) {
   const x = p || { scheme: "http", sessionStart: 1, sessionEnd: 1000 };
+  const sharePick = isAdmin() ? userPicker((x.sharedWith || []).map((u) => u.id), { exclude: x.ownerId, testid: "proxy-share-picker" }) : null;
   const body = el(
     "div",
     { class: "form-grid" },
@@ -43,6 +44,7 @@ function openEditor(p, onDone) {
     field("City", input("city", x.city, { testid: "proxy-city" })),
     field("Session from", input("sessionStart", x.sessionStart ?? 1, { type: "number", min: 0, testid: "proxy-sessionStart" })),
     field("Session to", input("sessionEnd", x.sessionEnd ?? 1000, { type: "number", min: 0, testid: "proxy-sessionEnd" })),
+    sharePick ? el("div", { class: "wide" }, el("label", null, "Shared with"), el("div", { class: "hint" }, "These users also get this proxy (panel and extension). Change it once and they all get the change."), sharePick) : null,
   );
   drawer({
     title: p ? "Edit proxy" : "Add proxy",
@@ -62,6 +64,7 @@ function openEditor(p, onDone) {
         sessionStart: Number(v.sessionStart) || 0,
         sessionEnd: Number(v.sessionEnd) || 0,
         ...(v.ownerId ? { ownerId: v.ownerId } : {}),
+        ...(sharePick ? { shareWith: sharePick.value().filter((id) => id !== (v.ownerId || x.ownerId)) } : {}),
       };
       if (!data.host || !(data.port >= 1 && data.port <= 65535)) {
         const err = new Error("Host and a port between 1 and 65535 are required.");
@@ -90,6 +93,7 @@ function openBulk(onDone) {
   const onExisting = select("onExisting", ON_EXISTING, "skip", { testid: "proxy-bulk-existing" });
   const namePattern = input("namePattern", "", { placeholder: "e.g. Spain {n}", testid: "proxy-bulk-name", autocomplete: "off" });
   const summary = el("div", { class: "bulk-summary", testid: "proxy-bulk-preview" });
+  const bulkShare = userPicker([], { testid: "proxy-bulk-share" });
   const list = el("div", { class: "bulk-preview" });
   let seq = 0;
   let timer = 0;
@@ -99,7 +103,7 @@ function openBulk(onDone) {
   };
   const body = () => {
     const { items } = parseProxyList(area.value, scheme.value);
-    return { items, onExisting: onExisting.value, namePattern: namePattern.value.trim(), ...ownerValue() };
+    return { items, onExisting: onExisting.value, namePattern: namePattern.value.trim(), shareWith: bulkShare.value(), ...ownerValue() };
   };
 
   // Ask the server what will happen (it knows which proxies already exist).
@@ -161,6 +165,7 @@ function openBulk(onDone) {
         field("Name as", namePattern, { hint: "{n} becomes 1, 2, 3… after the highest number already used. Empty: the username." }),
         field("If a proxy already exists", onExisting),
         field("Type for lines without a scheme", scheme)),
+      el("details", { class: "bulk-share" }, el("summary", null, "Also share with other users (optional)"), el("p", { class: "hint" }, "Every imported proxy also goes to these users."), bulkShare),
       el("div", { class: "bulk-head" }, el("strong", null, "Preview"), summary),
       list,
     ),
@@ -175,6 +180,36 @@ function openBulk(onDone) {
     },
   });
   refresh();
+}
+
+/** Admins: share (or stop sharing) proxies with users. */
+function openShare(ids, onDone, one = null) {
+  const pick = userPicker(one ? (one.sharedWith || []).map((u) => u.id) : [], { exclude: one ? one.ownerId : null, testid: "share-picker" });
+  const mode = select("mode", one ? [{ value: "set", text: "These users have it (replace the list)" }] : [
+    { value: "share", text: "Give these proxies to the users below" },
+    { value: "unshare", text: "Take these proxies away from the users below" },
+  ], one ? "set" : "share", { testid: "share-mode" });
+  drawer({
+    title: one ? `Share · ${one.name}` : `Share ${ids.length} prox${ids.length === 1 ? "y" : "ies"}`,
+    saveLabel: "Save sharing",
+    testid: "share-drawer",
+    body: el("div", { class: "stack wide-stack" },
+      el("p", { class: "hint" }, "Shared users see the proxy in the panel and in ProxyDeck and can use and check it. Only admins can change it. The owner always keeps it."),
+      field("What to do", mode),
+      pick),
+    async onSave() {
+      const userIds = pick.value();
+      if (one) {
+        await put(`/proxydeck/proxies/${encodeURIComponent(one.id)}/shares`, { userIds });
+        toast(userIds.length ? `Shared with ${userIds.length} user${userIds.length === 1 ? "" : "s"}.` : "Not shared any more.", "ok");
+      } else {
+        if (!userIds.length) throw new Error("Pick at least one user.");
+        const r = await post("/proxydeck/proxies/shares", { ids, userIds, action: mode.value });
+        toast(`${mode.value === "share" ? "Shared" : "Unshared"}: ${r.changed} change${r.changed === 1 ? "" : "s"}.`, "ok");
+      }
+      onDone();
+    },
+  });
 }
 
 const BAND = { good: ["Good", "ok"], fair: ["Fair", "warn"], poor: ["Poor", "bad"], none: ["Not checked", ""] };
@@ -211,8 +246,14 @@ function proxyIdentity(r) {
   const place = [r.country, r.city].filter(Boolean).join(" · ").toUpperCase();
   const login = !plainName && r.usernameTemplate ? r.usernameTemplate : "";
   const details = [server, place, login].filter(Boolean).join("  ·  ");
+  const sharedN = (r.sharedWith || []).length;
+  const me = state.user && state.user.id;
+  // Admin: "Shared ×2". A user looking at someone else's proxy: "Shared by boss".
+  const shareChip = me && r.ownerId !== me && !isAdmin()
+    ? el("span", { class: "chip soft", title: `Shared with you by ${r.ownerName || "the admin"}` }, "Shared")
+    : sharedN ? el("span", { class: "chip share", title: "Shared with: " + r.sharedWith.map((u) => u.username).join(", ") }, `Shared ×${sharedN}`) : null;
   return el("div", { class: "ident" },
-    el("div", { class: "ident-title" }, el("span", { class: "chip" }, String(r.scheme || "http").toUpperCase()), el("strong", { title }, title)),
+    el("div", { class: "ident-title" }, el("span", { class: "chip" }, String(r.scheme || "http").toUpperCase()), el("strong", { title }, title), shareChip),
     el("div", { class: "ident-sub mono", title: details }, details));
 }
 
@@ -331,9 +372,12 @@ export default async function proxiesPage() {
     barText, selectAllMatching,
     el("span", { class: "spacer" }), progress,
     el("button", { type: "button", class: "btn", testid: "bulk-check", onclick: () => checkNow([...selected]) }, "Check now"),
-    el("button", { type: "button", class: "btn", testid: "bulk-enable", onclick: () => act("enable") }, "Turn on"),
-    el("button", { type: "button", class: "btn", testid: "bulk-disable", onclick: () => act("disable") }, "Turn off"),
-    el("button", { type: "button", class: "btn danger", testid: "bulk-delete", onclick: () => act("delete") }, "Delete"),
+    ...(isAdmin() ? [
+      el("button", { type: "button", class: "btn", testid: "bulk-share", onclick: () => openShare([...selected], () => load(true)) }, "Share…"),
+      el("button", { type: "button", class: "btn", testid: "bulk-enable", onclick: () => act("enable") }, "Turn on"),
+      el("button", { type: "button", class: "btn", testid: "bulk-disable", onclick: () => act("disable") }, "Turn off"),
+      el("button", { type: "button", class: "btn danger", testid: "bulk-delete", onclick: () => act("delete") }, "Delete"),
+    ] : []),
     el("button", { type: "button", class: "btn link", testid: "bulk-clear", onclick: () => { selected.clear(); syncChecks(); } }, "Clear"),
   );
 
@@ -361,7 +405,7 @@ export default async function proxiesPage() {
       {
         label: "Status",
         class: "c-status nowrap",
-        render: (r) => el("button", {
+        render: (r) => !isAdmin() ? badge(r.enabled ? "On" : "Off", r.enabled ? "ok" : "") : el("button", {
           type: "button",
           class: "switch-btn" + (r.enabled ? " on" : ""),
           role: "switch",
@@ -400,8 +444,8 @@ export default async function proxiesPage() {
           { class: "icon-actions" },
           iconBtn("check", "Check this proxy from the server now", "row-check", () => checkNow([r.id])),
           iconBtn("history", "Details and check history", "row-history", () => selectProxy(r)),
-          iconBtn("edit", "Edit", "row-edit", () => openEditor(r, load)),
-          iconBtn("delete", "Delete", "row-delete", async () => {
+          isAdmin() ? iconBtn("edit", "Edit", "row-edit", () => openEditor(r, load)) : null,
+          !isAdmin() ? null : iconBtn("delete", "Delete", "row-delete", async () => {
             if (!(await confirmDialog(`Delete the proxy "${r.name}"?`))) return;
             try {
               await del("/proxydeck/proxies/" + encodeURIComponent(r.id));
@@ -514,8 +558,9 @@ export default async function proxiesPage() {
       results.length ? el("div", { class: "d-spark" }, sparkline(results)) : null,
       el("div", { class: "d-actions" },
         el("button", { type: "button", class: "btn small primary", testid: "detail-check", onclick: async () => { await checkNow([r.id]); selectProxy(loadedRows.find((x) => x.id === r.id) || r); } }, "Check now"),
-        el("button", { type: "button", class: "btn small", testid: "detail-edit", onclick: () => openEditor(r, load) }, "Edit"),
-        el("button", { type: "button", class: "btn small danger", testid: "detail-delete", onclick: async () => {
+        isAdmin() ? el("button", { type: "button", class: "btn small", testid: "detail-edit", onclick: () => openEditor(r, load) }, "Edit") : null,
+        isAdmin() ? el("button", { type: "button", class: "btn small", testid: "detail-share", onclick: () => openShare([r.id], () => load(true), r) }, "Share…") : null,
+        !isAdmin() ? null : el("button", { type: "button", class: "btn small danger", testid: "detail-delete", onclick: async () => {
           if (!(await confirmDialog(`Delete the proxy "${title}"?`))) return;
           try { await del("/proxydeck/proxies/" + encodeURIComponent(r.id)); toast("Proxy deleted.", "ok"); closeDetail(); load(); } catch (e) { toastError(e); }
         } }, "Delete")),
@@ -526,6 +571,10 @@ export default async function proxiesPage() {
         row("Location", [r.country, r.city].filter(Boolean).join(" · ").toUpperCase()),
         row("Owner", r.ownerName + (r.createdByName && r.createdBy !== r.ownerId ? ` (added by ${r.createdByName})` : "")),
         row("Name", r.name !== title ? r.name : "")),
+      isAdmin() ? el("h3", null, "Who has it") : null,
+      !isAdmin() ? null : el("div", { class: "d-ips", testid: "detail-shares" },
+        el("span", { class: "owner-tag" }, el("span", { class: "owner-avatar", "aria-hidden": "true" }, (r.ownerName || "?")[0].toUpperCase()), r.ownerName, el("span", { class: "hint" }, " owner")),
+        (r.sharedWith || []).map((u) => el("span", { class: "owner-tag" }, el("span", { class: "owner-avatar", "aria-hidden": "true" }, u.username[0].toUpperCase()), u.username))),
       ips.length ? el("h3", null, `Exit IPs seen (${ips.length})`) : null,
       ips.length ? el("div", { class: "d-ips" }, ips.slice(0, 12).map((ip) => el("span", { class: "ip-chip mono" }, ip))) : null,
       el("h3", null, "Recent checks"),
@@ -559,11 +608,11 @@ export default async function proxiesPage() {
       detail);
   root.append(
     pageHead(
-      "ProxyDeck proxies",
+      isAdmin() ? "ProxyDeck proxies" : "Your proxies",
       ownerSelect(() => load(), { created: true }),
       el("button", { type: "button", class: "btn", testid: "proxy-refresh", onclick: () => load(true) }, "Refresh"),
-      el("button", { type: "button", class: "btn", testid: "proxy-bulk", onclick: () => openBulk(load) }, "Bulk add"),
-      el("button", { type: "button", class: "btn primary", testid: "proxy-add", onclick: () => openEditor(null, load) }, "Add proxy"),
+      isAdmin() ? el("button", { type: "button", class: "btn", testid: "proxy-bulk", onclick: () => openBulk(load) }, "Bulk add") : null,
+      isAdmin() ? el("button", { type: "button", class: "btn primary", testid: "proxy-add", onclick: () => openEditor(null, load) }, "Add proxy") : null,
     ),
     split,
   );

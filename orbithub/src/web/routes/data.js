@@ -107,15 +107,25 @@ function dataRoutes(services) {
     // ---------------------------------------------------------- proxydeck ----
     const rs = express.Router();
     rs.use(requireExt(services, 'proxydeck'));
+    // Who else a proxy is shared with is for admins; a user sees only that it is shared with them.
+    const forActor = (req, p) => (req.actor.role === 'admin' ? p : { ...p, sharedWith: [] });
     rs.get('/proxies', (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         // With `limit`: one scored, filtered, sorted page + summary of all (panel). Without: everything (extension).
         if (req.query.limit !== undefined) {
             const { q, filter, sort, limit, offset, ids } = req.query;
-            return res.json(proxies.page(scopeOf(req), { q, filter, sort, limit, offset, idsOnly: ids === '1' }));
+            const pg = proxies.page(scopeOf(req), { q, filter, sort, limit, offset, idsOnly: ids === '1' });
+            if (pg.items) pg.items = pg.items.map((p) => forActor(req, p));
+            return res.json(pg);
         }
         // The extension gets only switched-on proxies.
-        res.json({ items: proxies.list(scopeOf(req), { enabledOnly: req.auth.session.kind === 'extension' }) });
+        res.json({ items: proxies.list(scopeOf(req), { enabledOnly: req.auth.session.kind === 'extension' }).map((p) => forActor(req, p)) });
+    });
+    // Sharing (admins): one proxy for several users.
+    rs.put('/proxies/:id/shares', proxiesPanelOnly, (req, res) => res.json({ item: proxies.setShares(req.actor, req.params.id, (req.body || {}).userIds) }));
+    rs.post('/proxies/shares', proxiesPanelOnly, (req, res) => {
+        const b = req.body || {};
+        res.json(proxies.shareMany(req.actor, b.ids, b.userIds, b.action || 'share'));
     });
     rs.post('/proxies/actions', proxiesPanelOnly, (req, res) => {
         const b = req.body || {};
@@ -128,7 +138,7 @@ function dataRoutes(services) {
     // Bulk import. onExisting: skip | update | copy (default copy = add all); namePattern: 'Spain {n}'.
     const bulkOpts = (req) => {
         const b = req.body || {};
-        return { onExisting: b.onExisting === undefined ? 'copy' : String(b.onExisting), namePattern: b.namePattern || '' };
+        return { onExisting: b.onExisting === undefined ? 'copy' : String(b.onExisting), namePattern: b.namePattern || '', shareWith: Array.isArray(b.shareWith) ? b.shareWith : [] };
     };
     rs.post('/proxies/bulk/preview', proxiesPanelOnly, (req, res) => res.json(proxies.previewBulk(req.actor, items(req), req.body && req.body.ownerId, bulkOpts(req))));
     rs.post('/proxies/bulk', proxiesPanelOnly, (req, res) => res.status(201).json(proxies.bulkCreate(req.actor, items(req), req.body && req.body.ownerId, bulkOpts(req))));
