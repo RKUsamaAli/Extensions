@@ -73,8 +73,16 @@ async function testOne(p: ProxyProfile): Promise<void> {
   const timer = setTimeout(() => ctrl.abort(), IP_CHECK_TIMEOUT_MS);
   try {
     const sep = TEST_URL.includes("?") ? "&" : "?";
-    const res = await fetch(`${TEST_URL}${sep}${TEST_MARK}${p.id}`, { cache: "no-store", signal: ctrl.signal });
-    if (res.status === 407) throw new Error("Login failed (407)");
+    const url = `${TEST_URL}${sep}${TEST_MARK}${p.id}`;
+    let res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+    if (res.status === 407) {
+      // Once more with a fresh login: Chrome may have answered with the previous proxy's
+      // login (same gateway, other username) or an old connection.
+      await forgetProxyLogin(p).catch(() => {});
+      await setSession({ testAuthTries: 0 });
+      res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+    }
+    if (res.status === 407) throw new Error("The proxy refused the login (407)");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = (await res.json()) as { ip?: unknown };
     if (typeof body.ip !== "string") throw new Error("No IP in answer");

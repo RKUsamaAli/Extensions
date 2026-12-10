@@ -25,6 +25,8 @@ export interface Bootstrap {
   enabled: boolean;
   catalogVersion: number | null;
   siteConfig: Record<string, unknown>;
+  /** Sites the admin sends DIRECT (ProxyDeck only). */
+  proxyBypass?: string[];
   serverTime: number;
 }
 

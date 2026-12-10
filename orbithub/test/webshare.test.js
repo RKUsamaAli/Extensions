@@ -37,6 +37,14 @@ function fakeWebshare() {
                 return json({ bandwidth_total: bw, bandwidth_projected: future ? bw * 3 : bw, requests_total: 1000, requests_successful: 950, requests_failed: 50, last_request_sent_at: '2026-01-01T00:00:00Z',
                     error_reasons: [{ reason: 'client_connect_forbidden_host', how_to_fix: 'Do not use this host', http_status: 403, count: 30 }, { reason: 'timeout', count: 20 }] });
             }
+            case '/api/v2/proxy/activity/':
+                assert.equal(u.searchParams.get('error_reason'), '*');
+                return json({ count: 4, next: null, results: [
+                    { timestamp: '2025-12-31T10:00:00Z', hostname: 'bad.example.com', domain: 'example.com', error_reason: 'target_connect_unknown_error', error_reason_how_to_fix: 'Target down', bytes: 0 },
+                    { timestamp: '2025-12-31T11:00:00Z', hostname: 'bad.example.com', domain: 'example.com', error_reason: 'target_connect_unknown_error', bytes: 10 },
+                    { timestamp: '2025-12-31T12:00:00Z', hostname: 'bad.example.com', domain: 'example.com', error_reason: 'target_read_idle_timeout', bytes: 0 },
+                    { timestamp: '2025-12-30T12:00:00Z', hostname: 'blocked.test', domain: 'blocked.test', error_reason: 'client_connect_forbidden_host', bytes: 0 }
+                ] });
             case '/api/v2/stats/':
                 return json([
                     { timestamp: '2025-12-31T10:00:00Z', is_projected: false, bandwidth_total: 300, requests_total: 3, requests_failed: 1 },
@@ -175,6 +183,33 @@ test('HTTP: keys never come back; extension sessions are refused', async () => {
         assert.equal((await call('GET', '/api/v1/webshare/usage', { token: X })).json.code, 'panel_only');
         const bad = await call('PUT', '/api/v1/webshare/token', { token: U, body: { token: 'nope-nope-nope-nope-nope' } });
         assert.equal(bad.status, 400);
+    } finally {
+        await close();
+    }
+});
+
+test('failing sites (admins) and the list of sites that skip the proxy', async () => {
+    const ws = fakeWebshare();
+    const s = makeServices({ webshareFetch: ws.fetchImpl });
+    const admin = adminOf(s);
+    const ali = addUser(s, 'ali', { ents: { proxydeck: {} } });
+    await s.webshare.setOrgKey(admin, ORG_KEY);
+    const f = await s.webshare.failingSites(admin, { days: 7 });
+    assert.equal(f.sampled, 4);
+    assert.deepEqual(f.items.map((x) => [x.host, x.count]), [['bad.example.com', 3], ['blocked.test', 1]]);
+    assert.deepEqual(f.items[0].reasons.map((r) => [r.reason, r.count]), [['target_connect_unknown_error', 2], ['target_read_idle_timeout', 1]]);
+    assert.equal(await codeOf(s.webshare.failingSites(ali)), 'forbidden');
+
+    const v = s.settings.update({ proxyBypass: ['https://Bad.Example.com/path', '*.cdn.test', 'bad.example.com', ''] }, admin);
+    assert.deepEqual(v.proxyBypass, ['bad.example.com', 'cdn.test']);
+    assert.throws(() => s.settings.update({ proxyBypass: ['not a host'] }, admin), (e) => e.code === 'validation_error');
+    assert.deepEqual(s.settings.getAll().proxyBypass, ['bad.example.com', 'cdn.test']);
+
+    const { call, close } = await startApp(s);
+    try {
+        const X = (await call('POST', '/api/v1/auth/login', { body: { username: 'ali', password: 'password-123', client: extClient('proxydeck') } })).json.accessToken;
+        const b = await call('GET', '/api/v1/bootstrap?ext=proxydeck', { token: X, headers: { 'x-client': 'proxydeck/9.9.9' } });
+        assert.deepEqual(b.json.proxyBypass, ['bad.example.com', 'cdn.test'], 'the extension gets the list');
     } finally {
         await close();
     }

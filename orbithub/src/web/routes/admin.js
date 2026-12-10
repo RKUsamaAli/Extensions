@@ -36,6 +36,7 @@ function adminRoutes(services) {
     r.get('/webshare/key', (req, res) => res.json(services.webshare.orgStatus(req.actor)));
     r.put('/webshare/key', async (req, res) => res.json(await services.webshare.setOrgKey(req.actor, (req.body || {}).token)));
     r.delete('/webshare/key', (req, res) => res.json(services.webshare.removeOrgKey(req.actor)));
+    r.get('/webshare/failing-sites', async (req, res) => res.json(await services.webshare.failingSites(req.actor, { days: req.query.days })));
     r.get('/webshare/subusers', async (req, res) => res.json({ items: await services.webshare.subusers(req.actor) }));
     r.get('/users/:id/webshare', (req, res) => res.json(services.webshare.linkOf(req.params.id)));
     r.put('/users/:id/webshare', async (req, res) => res.json({ subuser: await services.webshare.linkSubuser(req.actor, req.params.id, (req.body || {}).subuserId ?? null) }));

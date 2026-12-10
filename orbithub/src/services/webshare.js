@@ -238,6 +238,40 @@ function createWebshare({ db, clock, cipher, users, audit, client, cacheMs = 10 
         return { from: Number.isFinite(from) && from < now ? from : fallback.from, end: Number.isFinite(end) ? end : null, limitGb };
     }
 
+    /**
+     * Admins: which sites fail most through the proxy (from Webshare's request log of failed
+     * requests, last `days` days, up to 1000 requests), so they can be skipped. Whole account.
+     * -> { sampled, days, items: [{ host, count, bytes, lastAt, reasons: [{ reason, howToFix, count }] }] }
+     */
+    async function failingSites(actor, { days = 7 } = {}) {
+        assertAdmin(actor);
+        const token = tokenOf(ORG);
+        if (!token) throw E.validation({ token: 'Connect your Webshare API key in Settings first.' });
+        const n = Math.min(30, Math.max(1, Math.floor(Number(days)) || 7));
+        return cached(`failing:${n}`, async () => {
+            const to = clock.now();
+            const rows = await client.failedActivity(token, { gte: new Date(to - n * DAY).toISOString(), lte: new Date(to).toISOString() });
+            const by = new Map();
+            for (const r of rows) {
+                const host = String(r.hostname || r.domain || r.ip_address || 'unknown').toLowerCase();
+                let h = by.get(host);
+                if (!h) by.set(host, (h = { host, domain: r.domain || null, count: 0, bytes: 0, lastAt: 0, reasons: new Map() }));
+                h.count++;
+                h.bytes += Number(r.bytes) || 0;
+                h.lastAt = Math.max(h.lastAt, Date.parse(r.timestamp) || 0);
+                const k = r.error_reason || 'unknown';
+                const rr = h.reasons.get(k) || { reason: k, howToFix: r.error_reason_how_to_fix || '', count: 0 };
+                rr.count++;
+                h.reasons.set(k, rr);
+            }
+            const items = [...by.values()]
+                .sort((a, b) => b.count - a.count)
+                .slice(0, 30)
+                .map((h) => ({ ...h, reasons: [...h.reasons.values()].sort((a, b) => b.count - a.count) }));
+            return { sampled: rows.length, days: n, items };
+        });
+    }
+
     /** Bandwidth limit in GB (null = unlimited / unknown): the sub-user's, or the active plan's. */
     async function limitFor(src) {
         try {
@@ -255,7 +289,7 @@ function createWebshare({ db, clock, cipher, users, audit, client, cacheMs = 10 
     }
 
     return {
-        orgStatus, setOrgKey, removeOrgKey, subusers, linkSubuser, linkOf, usage,
+        orgStatus, setOrgKey, removeOrgKey, subusers, linkSubuser, linkOf, usage, failingSites,
         myStatus: (actor) => linkOf(actor.id),
         setMyToken: (actor, token) => saveToken(actor.id, token, actor),
         removeMyToken: (actor) => removeToken(actor.id, actor),

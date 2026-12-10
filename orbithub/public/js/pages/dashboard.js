@@ -5,7 +5,7 @@ import { el, entitlementBadge, ago, fmtTime, badge, refreshing } from "../ui.js"
 import { state, EXTS, extName, ownerParam, ownerSelect, pageHead, isAdmin, offers } from "../state.js";
 import { EXTENSIONS, latestOf } from "../extensions.js";
 import { scoreBand } from "../proxyScore.js";
-import { usagePanel } from "../webshare.js";
+import { usagePanel, failingSites } from "../webshare.js";
 
 const BAND_TONE = { good: "ok", fair: "warn", poor: "bad", none: "none" };
 const LEVEL = { info: ["Info", "info"], warn: ["Warning", "warn"], error: ["Error", "bad"] };
@@ -36,13 +36,14 @@ export default async function dashboard() {
   async function load() {
     const owner = ownerParam();
     const pd = offers("proxydeck");
-    const [d, dl, best, failing, logs, devices] = await Promise.all([
+    const [d, dl, best, failing, logs, devices, wsKey] = await Promise.all([
       get("/dashboard" + qs({ owner })),
       get("/downloads").catch(() => ({ items: [] })),
       pd ? get("/proxydeck/proxies" + qs({ owner, sort: "score", limit: 5 })).catch(() => null) : null,
       pd ? get("/proxydeck/proxies" + qs({ owner, filter: "failing", sort: "recent", limit: 5 })).catch(() => null) : null,
       pd ? get("/proxydeck/logs" + qs({ owner, limit: 8 })).catch(() => ({ items: [] })) : null,
       get("/devices" + qs({ owner })).catch(() => ({ items: [] })),
+      pd && isAdmin() ? get("/admin/webshare/key").catch(() => null) : null,
     ]);
     const c = d.counts || {};
     const m = best && best.summary ? best.summary : null;
@@ -78,6 +79,9 @@ export default async function dashboard() {
         const who = sel || null;
         left.push(panel("Webshare usage", who ? null : ["#account", "My account"],
           usagePanel(who, { testid: "dash-ws-usage", emptyAction: who ? null : el("a", { class: "btn small", href: isAdmin() ? "#settings" : "#account" }, isAdmin() ? "Connect in Settings" : "Add your Webshare key") })));
+        if (isAdmin() && !who && wsKey && wsKey.connected) {
+          left.push(panel("Failing sites", ["#settings", "Sites that skip the proxy"], failingSites({ testid: "dash-ws-failing" })));
+        }
       }
       const items = (logs && logs.items || []).slice().reverse();
       left.push(panel("Recent activity", ["#activity", "All activity"],

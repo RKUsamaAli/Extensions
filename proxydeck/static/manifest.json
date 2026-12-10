@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ProxyDeck",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Switch between your proxies in one click: login, sessions, scores and an exit-IP check. Proxies come from your OrbitHub account.",
   "minimum_chrome_version": "120",
   "icons": {

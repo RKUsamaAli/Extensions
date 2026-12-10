@@ -1,6 +1,13 @@
 import { IP_CHECK_TIMEOUT_MS } from "../shared/config";
 import { IP_CHECK_URLS, parseIp } from "../core/health";
 
+/** The proxy answered 407 (it wants a login, or refused the one it got). */
+export class LoginRefused extends Error {
+  constructor() {
+    super("The proxy refused the login (407)");
+  }
+}
+
 export interface IpResult {
   ip: string;
   latencyMs: number;
@@ -12,6 +19,7 @@ async function tryOne(url: string): Promise<IpResult> {
   const timer = setTimeout(() => ctrl.abort(), IP_CHECK_TIMEOUT_MS);
   try {
     const res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+    if (res.status === 407) throw new LoginRefused();
     if (!res.ok) throw new Error(`IP check HTTP ${res.status}`);
     const ip = parseIp(await res.text());
     if (!ip) throw new Error("IP check returned no IP");
@@ -36,6 +44,8 @@ export async function checkExitIp(): Promise<IpResult> {
       return await tryOne(url);
     } catch (err) {
       last = err;
+      // A 407 is about the proxy, not the IP service: the next service would get it too.
+      if (err instanceof LoginRefused) break;
     }
   }
   throw last instanceof Error ? last : new Error("IP check failed");

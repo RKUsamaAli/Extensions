@@ -249,6 +249,7 @@ Keys are checked with Webshare, stored encrypted and never returned (only `last4
 | GET | `/webshare/usage?days=cycle&user=` | your usage for the current billing cycle (default) or `days=7..90` (admins may pass `user`). Users get usage only (no failures or error reasons). Source: own key → linked sub-user (admin key + `X-Subuser`) → whole account (admins). `{ connected:false, reason }` when none. |
 | GET/PUT/DELETE | `/admin/webshare/key` | the admin's Webshare API key |
 | GET | `/admin/webshare/subusers` | sub-users of the admin's account |
+| GET | `/admin/webshare/failing-sites?days=7` | sites that fail most through the proxy (from Webshare's log of failed requests, up to 1000), with reasons |
 | GET/PUT | `/admin/users/:id/webshare` | `{ subuserId }` links a user to a sub-user (`null` unlinks) |
 
 ## Admin (role `admin` only, panel)

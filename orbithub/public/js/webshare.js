@@ -229,3 +229,53 @@ export async function subuserPicker(user, onChange) {
   if (link.own.connected) box.append(el("p", { class: "hint" }, `${user.username} also added their own key (…${link.own.last4}); that one is used for their stats.`));
   return box;
 }
+
+/**
+ * Admins: the sites that fail most through the proxy (Webshare's log of failed requests),
+ * with a button to let a site skip the proxy (Settings → Sites that skip the proxy).
+ */
+export function failingSites({ testid = "ws-failing" } = {}) {
+  const root = el("div", { class: "ws-failing", testid });
+  async function load() {
+    root.replaceChildren(el("div", { class: "ws-loading" }, el("span", { class: "skel line" }), el("span", { class: "skel block" })));
+    let f, bypass;
+    try {
+      [f, { values: { proxyBypass: bypass } }] = await Promise.all([get("/admin/webshare/failing-sites?days=7"), get("/admin/settings")]);
+    } catch (ex) {
+      root.replaceChildren(el("p", { class: "hint" }, "Couldn't load the failed requests: " + ex.message));
+      return;
+    }
+    const skipped = (host) => (bypass || []).some((d) => host === d || host.endsWith("." + d));
+    const rows = f.items.map((s) => {
+      const top = s.reasons[0] || {};
+      const btn = skipped(s.host)
+        ? badge("Skips the proxy", "ok")
+        : el("button", { type: "button", class: "btn small", testid: "ws-skip", title: "Send this site directly, not through the proxy", onclick: async (e) => {
+            setBusy(e.currentTarget, true, "Saving…");
+            try {
+              const r = await put("/admin/settings", { proxyBypass: [...(bypass || []), s.host] });
+              bypass = r.values.proxyBypass;
+              toast(`${s.host} now skips the proxy. Extensions pick it up within 5 minutes.`, "ok");
+              load();
+            } catch (ex) {
+              toast(ex.message, "error");
+              setBusy(e.currentTarget, false);
+            }
+          } }, "Skip proxy");
+      return el("div", { class: "mini-row static", title: top.howToFix || "" },
+        el("div", { class: "mini-main" },
+          el("strong", { class: "mono" }, s.host),
+          el("span", { class: "hint ellipsis" }, s.reasons.map((r) => `${r.reason} ×${r.count}`).join(" · "))),
+        el("span", { class: "hint" }, s.count.toLocaleString()),
+        btn);
+    });
+    root.replaceChildren(...[
+      el("p", { class: "hint" }, f.sampled
+        ? `From the last ${f.sampled.toLocaleString()} failed requests (${f.days} days). Sites that fail all the time, or that don't need a Spanish IP, can skip the proxy: they then load directly and stop counting as failures or bandwidth.`
+        : "No failed requests in the last 7 days."),
+      rows.length ? el("div", { class: "mini-list" }, rows) : null,
+    ].filter(Boolean));
+  }
+  load();
+  return root;
+}

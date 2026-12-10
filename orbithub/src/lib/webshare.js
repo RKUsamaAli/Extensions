@@ -37,7 +37,7 @@ function createWebshareClient({ fetchImpl = globalThis.fetch, base = DEFAULT_BAS
     /** Follows count/next/results pages (max 20 pages). */
     async function all(token, path, opts = {}) {
         const out = [];
-        for (let page = 1; page <= 20; page++) {
+        for (let page = 1; page <= (opts.maxPages || 20); page++) {
             const r = await request(token, path, { ...opts, query: { ...(opts.query || {}), page, page_size: 100 } });
             out.push(...((r && r.results) || []));
             if (!r || !r.next) break;
@@ -56,6 +56,9 @@ function createWebshareClient({ fetchImpl = globalThis.fetch, base = DEFAULT_BAS
         subusers: (token) => all(token, '/api/v2/subuser/'),
         /** One summary object for the period. */
         aggregate: (token, { gte, lte, subuser } = {}) => request(token, '/api/v2/stats/aggregate/', { subuser, query: { timestamp__gte: gte, timestamp__lte: lte } }),
+        /** Failed requests (newest first) for the period; at most `pages` pages of 100. */
+        failedActivity: (token, { gte, lte, subuser, pages = 10 } = {}) =>
+            all(token, '/api/v2/proxy/activity/', { subuser, maxPages: pages, query: { error_reason: '*', timestamp__gte: gte, timestamp__lte: lte } }),
         /** Hourly stat objects (bare array; hours without use are left out). */
         stats: (token, { gte, lte, subuser } = {}) => request(token, '/api/v2/stats/', { subuser, query: { timestamp__gte: gte, timestamp__lte: lte } })
     };
