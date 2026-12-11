@@ -24,10 +24,17 @@ export default async function settingsPage() {
       ),
     };
   });
+  const bypass = el("textarea", { rows: 6, spellcheck: "false", placeholder: "example.com", testid: "settings-proxyBypass" });
+  bypass.value = (v.proxyBypass || []).join("\n");
+  const bypassCard = EXTS.some((x) => x.id === "relayswitch") ? el("div", { class: "card" },
+    el("h2", null, "Sites that skip the proxy"),
+    el("p", { class: "hint" }, "One site per line. These load directly, not through the proxy: use it for sites that keep failing through the proxy or don't need it (it also saves bandwidth). \"example.com\" includes its subdomains. The browser's own update and safe-browsing services always skip the proxy. Extensions pick up changes within 5 minutes."),
+    bypass) : null;
   const form = el(
     "form",
     { novalidate: true, testid: "settings-form" },
     err,
+    bypassCard,
     el(
       "div",
       { class: "card" },
@@ -50,11 +57,13 @@ export default async function settingsPage() {
         logRetentionDays: Math.max(1, Number(retention.value) || 90),
         minVersion: Object.fromEntries(perExt.map((p) => [p.x.id, p.minVersion.value.trim() || null])),
         enabled: Object.fromEntries(perExt.map((p) => [p.x.id, p.enabled.checked])),
+        ...(bypassCard ? { proxyBypass: bypass.value.split(/[\s,]+/).filter(Boolean) } : {}),
       };
-      await put("/admin/settings", values);
+      const saved = await put("/admin/settings", values);
+      if (bypassCard) bypass.value = (saved.values.proxyBypass || []).join("\n");
       toast("Settings saved.", "ok");
     } catch (ex) {
-      showFormError(form, err, ex);
+      showFormError(form, err, ex && ex.body && ex.body.fields && ex.body.fields.proxyBypass ? new Error("Sites that skip the proxy: " + ex.body.fields.proxyBypass) : ex);
     }
   }, "Saving…"));
   return el("div", null, pageHead("Settings"), form);

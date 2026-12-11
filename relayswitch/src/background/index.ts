@@ -36,7 +36,7 @@ import {
   signOutLocal,
 } from "./sync";
 import { cancelTests, runTests } from "./tester";
-import { checkExitIp } from "./ipcheck";
+import { checkExitIp, LoginRefused } from "./ipcheck";
 import { isDirectUrl, recentlyOk, SITE_ERROR_GRACE_MS } from "../core/health";
 import { LoginChallenges, within } from "../core/auth";
 import { syncFloatingButton } from "./fab";
@@ -357,7 +357,17 @@ async function runIpCheck(): Promise<void> {
   const { enabled } = await getLocal();
   if (!enabled) return;
   try {
-    const { ip, latencyMs } = await checkExitIp();
+    const { ip, latencyMs } = await checkExitIp().catch(async (err: unknown) => {
+      // A single 407 is often a stale login Chrome kept for this proxy (another username on
+      // the same gateway, or an old connection), not a wrong password. Make Chrome forget it
+      // and ask again, then check once more before calling it a failure.
+      if (!(err instanceof LoginRefused)) throw err;
+      const p = await activeProfile();
+      await log({ level: "info", event: "ip_check_retry", ...who(p), detail: "407 · asking for the login again" });
+      if (p) await forgetProxyLogin(p).catch(() => {});
+      challenges.clear();
+      return checkExitIp();
+    });
     await setSession({
       status: "connected",
       statusDetail: "",
@@ -424,6 +434,18 @@ function ensureReady(): Promise<void> {
     if (!support.canProxy || !(await isSignedIn())) return;
     const before = await getSession();
     await loadAll(false).catch(() => {});
+    // Pick up admin changes to the sites that skip the proxy (every 5 minutes).
+    if (!before.bootstrapAt || Date.now() - before.bootstrapAt > 5 * 60_000) {
+      await bootstrap().catch(() => {});
+      const now = await getSession();
+      const changed = JSON.stringify(now.bypass) !== JSON.stringify(before.bypass);
+      const on = (await getLocal()).enabled && now.status === "connected";
+      const p = changed && on ? await activeProfile() : null;
+      if (p) {
+        await applyProxy(p);
+        await log({ level: "info", event: "bypass_updated", ...who(p), detail: `${now.bypass.length} sites skip the proxy` });
+      }
+    }
     const { enabled, activeProfileId } = await getLocal();
     if (!enabled) return;
     const s = await getSession();
