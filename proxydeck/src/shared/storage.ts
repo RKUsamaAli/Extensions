@@ -45,6 +45,9 @@ interface SessionData {
    * login or setup: a page that loads through the proxy turns it green again.
    * Any status change that doesn't set it clears it (see setSession). */
   softError: boolean;
+  /** Sites that skip the proxy, from the server (admin list), and when it was loaded. */
+  bypass: string[];
+  bootstrapAt: number | null;
   /** Last time a page loaded through the proxy (proof that it works). */
   lastOkAt: number | null;
 
@@ -97,6 +100,8 @@ const SESSION_DEFAULTS: SessionData = {
   latencyMs: null,
   testRun: null,
   testAuthTries: 0,
+  bypass: [],
+  bootstrapAt: null,
   proxyUnresponsive: false,
   softError: false,
   lastOkAt: null,

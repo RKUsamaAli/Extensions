@@ -27,6 +27,8 @@ function dataRoutes(services) {
             enabled: s.enabled[ext],
             catalogVersion: configStore.CATALOG_EXTS.includes(ext) ? configStore.catalogVersion(ext) : null,
             siteConfig: configStore.getSiteConfig(ext).config,
+            // Sites ProxyDeck sends DIRECT (they fail through the proxy or don't need it).
+            ...(ext === 'proxydeck' ? { proxyBypass: s.proxyBypass } : {}),
             serverTime: services.clock.now()
         });
     });
@@ -47,7 +49,7 @@ function dataRoutes(services) {
     });
 
     // ------------------------------------------- office availability (shared) ----
-    cm.get('/availability', (req, res) => res.json(availability.overview({ days: req.query.days })));
+    cm.get('/availability', (req, res) => res.json(availability.overview({ days: req.query.days || 'cycle' })));
     // One row per province + trámite of everyone's active entries; checks need one of your own entries.
     cm.get('/check-queue', (req, res) => res.json({ items: availability.queue(req.actor, profiles.list({ ownerId: null }, { activeOnly: true })) }));
     cm.post('/check-queue/claim', (req, res) => {
@@ -107,15 +109,25 @@ function dataRoutes(services) {
     // ---------------------------------------------------------- proxydeck ----
     const rs = express.Router();
     rs.use(requireExt(services, 'proxydeck'));
+    // Who else a proxy is shared with is for admins; a user sees only that it is shared with them.
+    const forActor = (req, p) => (req.actor.role === 'admin' ? p : { ...p, sharedWith: [] });
     rs.get('/proxies', (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         // With `limit`: one scored, filtered, sorted page + summary of all (panel). Without: everything (extension).
         if (req.query.limit !== undefined) {
             const { q, filter, sort, limit, offset, ids } = req.query;
-            return res.json(proxies.page(scopeOf(req), { q, filter, sort, limit, offset, idsOnly: ids === '1' }));
+            const pg = proxies.page(scopeOf(req), { q, filter, sort, limit, offset, idsOnly: ids === '1' });
+            if (pg.items) pg.items = pg.items.map((p) => forActor(req, p));
+            return res.json(pg);
         }
         // The extension gets only switched-on proxies.
-        res.json({ items: proxies.list(scopeOf(req), { enabledOnly: req.auth.session.kind === 'extension' }) });
+        res.json({ items: proxies.list(scopeOf(req), { enabledOnly: req.auth.session.kind === 'extension' }).map((p) => forActor(req, p)) });
+    });
+    // Sharing (admins): one proxy for several users.
+    rs.put('/proxies/:id/shares', proxiesPanelOnly, (req, res) => res.json({ item: proxies.setShares(req.actor, req.params.id, (req.body || {}).userIds) }));
+    rs.post('/proxies/shares', proxiesPanelOnly, (req, res) => {
+        const b = req.body || {};
+        res.json(proxies.shareMany(req.actor, b.ids, b.userIds, b.action || 'share'));
     });
     rs.post('/proxies/actions', proxiesPanelOnly, (req, res) => {
         const b = req.body || {};
@@ -128,7 +140,7 @@ function dataRoutes(services) {
     // Bulk import. onExisting: skip | update | copy (default copy = add all); namePattern: 'Spain {n}'.
     const bulkOpts = (req) => {
         const b = req.body || {};
-        return { onExisting: b.onExisting === undefined ? 'copy' : String(b.onExisting), namePattern: b.namePattern || '' };
+        return { onExisting: b.onExisting === undefined ? 'copy' : String(b.onExisting), namePattern: b.namePattern || '', shareWith: Array.isArray(b.shareWith) ? b.shareWith : [] };
     };
     rs.post('/proxies/bulk/preview', proxiesPanelOnly, (req, res) => res.json(proxies.previewBulk(req.actor, items(req), req.body && req.body.ownerId, bulkOpts(req))));
     rs.post('/proxies/bulk', proxiesPanelOnly, (req, res) => res.status(201).json(proxies.bulkCreate(req.actor, items(req), req.body && req.body.ownerId, bulkOpts(req))));
@@ -150,6 +162,17 @@ function dataRoutes(services) {
         devices.revoke(req.actor, req.params.id, { ip: req.ip });
         res.json({ ok: true });
     });
+
+    // ------------------------------------------------------------- webshare ----
+    // Usage statistics only. Keys are never sent back (only the last 4 characters).
+    const wsPanelOnly = panelOnly(services.config, 'Webshare stats');
+    const ws = express.Router();
+    ws.use(wsPanelOnly);
+    ws.get('/status', (req, res) => res.json(services.webshare.myStatus(req.actor)));
+    ws.put('/token', async (req, res) => res.json(await services.webshare.setMyToken(req.actor, (req.body || {}).token)));
+    ws.delete('/token', (req, res) => res.json(services.webshare.removeMyToken(req.actor)));
+    ws.get('/usage', async (req, res) => res.json(await services.webshare.usage(req.actor, req.query.user || null, { days: req.query.days })));
+    r.use('/webshare', ws);
 
     // ------------------------------------------------------------ dashboard ----
     r.get('/dashboard', (req, res) => res.json(services.dashboard(req.actor, scopeOf(req))));

@@ -35,7 +35,7 @@ function makeServices(overrides = {}) {
     const config = testConfig(overrides);
     const clock = overrides.clock || makeClock();
     const db = openDb(':memory:');
-    const s = createServices({ db, config, clock, checkProxy: overrides.checkProxy });
+    const s = createServices({ db, config, clock, checkProxy: overrides.checkProxy, webshareFetch: overrides.webshareFetch });
     return { ...s, clock };
 }
 
@@ -71,4 +71,12 @@ async function startApp(services) {
     return { base, call, close: () => new Promise((r) => server.close(r)) };
 }
 
-module.exports = { DAY, testConfig, makeClock, makeServices, addUser, extClient, startApp };
+/** The admin that adds / changes proxies in tests (users only use them). Created once per services. */
+function adminOf(s) {
+    if (!s._admin) s._admin = s.users.getByUsername('root-admin') || s.users.create({ username: 'root-admin', password: 'password-123', role: 'admin' }, null);
+    return s._admin;
+}
+/** Proxy owned by `owner`, added by the admin. */
+const mkProxy = (s, owner, body) => s.proxies.create(adminOf(s), { ...body, ownerId: owner.id });
+
+module.exports = { adminOf, mkProxy, DAY, testConfig, makeClock, makeServices, addUser, extClient, startApp };

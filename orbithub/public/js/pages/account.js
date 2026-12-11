@@ -1,4 +1,6 @@
-import { post, logout } from "../api.js";
+import { get, post, logout } from "../api.js";
+import { keyCard, usagePanel } from "../webshare.js";
+import { offers } from "../state.js";
 import { el, field, input, toast, showFormError, entitlementBadge, table, busySubmit } from "../ui.js";
 import { state, pageHead, extName } from "../state.js";
 
@@ -28,6 +30,10 @@ export default async function accountPage() {
   }, "Changing…"));
 
   const u = state.user;
+  const ws = offers("proxydeck") ? await get("/webshare/status").catch(() => null) : null;
+  const usageCard = el("div", { class: "card" }, el("h2", null, "Webshare usage"));
+  const drawUsage = () => usageCard.replaceChildren(el("h2", null, "Webshare usage"), usagePanel(null, { testid: "account-ws-usage" }));
+  if (ws) drawUsage();
   return el(
     "div",
     null,
@@ -49,6 +55,16 @@ export default async function accountPage() {
         { testid: "account-entitlements", empty: u.role === "admin" ? "Admins can use every extension." : "No access to any extension yet." },
       ),
     ),
+    ws ? keyCard({
+      title: "My Webshare key",
+      intro: "Optional. Add your own Webshare API key to see your bandwidth and requests here and on the dashboard. It is only used to read your usage."
+        + (ws.subuser ? ` Without it you see your sub-user (${ws.subuser.label}).` : ""),
+      status: ws.own,
+      path: "/webshare/token",
+      testid: "account-ws-key",
+      onChange: drawUsage,
+    }) : null,
+    ws ? usageCard : null,
     el("div", { class: "card" }, el("h2", null, "Change password"), form),
     el(
       "div",

@@ -2,7 +2,8 @@ import type { ProxyProfile } from "../core/types";
 import { BYPASS_LIST } from "../shared/config";
 import { callApi } from "../shared/api";
 import { apiHost } from "../core/hubdata";
-import { getLocal } from "../shared/storage";
+import { getLocal, getSession } from "../shared/storage";
+import { BROWSER_BYPASS, bypassRules } from "../core/bypass";
 
 type ProxyValue = chrome.proxy.ProxyConfig;
 
@@ -48,7 +49,8 @@ export async function forgetProxyLogin(profile: ProxyProfile): Promise<void> {
 /** Hosts that must never go through the user's proxy (the OrbitHub server). */
 export async function directHosts(): Promise<string[]> {
   const host = apiHost((await getLocal()).apiBase);
-  return host ? [host] : [];
+  const { bypass } = await getSession();
+  return [...(host ? [host] : []), ...BROWSER_BYPASS, ...(bypass ?? [])];
 }
 
 export async function applyProxy(profile: ProxyProfile): Promise<void> {
@@ -58,7 +60,7 @@ export async function applyProxy(profile: ProxyProfile): Promise<void> {
     mode: "fixed_servers",
     rules: {
       singleProxy: { scheme: profile.scheme, host: profile.host, port: profile.port },
-      bypassList: [...BYPASS_LIST, ...(await directHosts())],
+      bypassList: [...BYPASS_LIST, ...bypassRules(await directHosts())],
     },
   });
 }

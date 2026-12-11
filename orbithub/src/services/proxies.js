@@ -42,7 +42,22 @@ function normalizeProxy(raw) {
     return { value: v, fields };
 }
 
+/** Changing proxies (add, edit, delete, on/off, sharing) is for admins; users only use them. */
+function assertAdmin(actor) {
+    if (!actor || actor.role !== 'admin') throw E.forbidden('Only an admin can add or change proxies.');
+}
+
+/** Proxies a scope may see: its owner's, plus those shared with that user. Admin "all": everything. */
+function visibleSql(scope, alias = 'x') {
+    if (!scope.ownerId) return { where: '1 = 1', params: [] };
+    return { where: `(${alias}.owner_id = ? OR ${alias}.id IN (SELECT proxy_id FROM proxy_shares WHERE user_id = ?))`, params: [scope.ownerId, scope.ownerId] };
+}
+
 function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProxy }) {
+    const sharesOf = db.prepare('SELECT s.user_id AS id, u.username FROM proxy_shares s JOIN users u ON u.id = s.user_id WHERE s.proxy_id = ? ORDER BY u.username COLLATE NOCASE');
+    /** May this user use the proxy (see it, check it)? */
+    const canUse = (actor, row) =>
+        !!row && (actor.role === 'admin' || row.owner_id === actor.id || !!db.prepare('SELECT 1 FROM proxy_shares WHERE proxy_id = ? AND user_id = ?').get(row.id, actor.id));
     const sel = 'SELECT x.*, u.username AS owner_name, cb.username AS created_by_name FROM proxies x JOIN users u ON u.id = x.owner_id LEFT JOIN users cb ON cb.id = x.created_by';
 
     function shape(r) {
@@ -64,7 +79,8 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
             createdBy: r.created_by ?? null,
             createdByName: r.created_by_name ?? null,
             createdAt: r.created_at,
-            updatedAt: r.updated_at
+            updatedAt: r.updated_at,
+            sharedWith: sharesOf.all(r.id)
         };
     }
 
@@ -72,7 +88,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
 
     /** enabledOnly: what ProxyDeck gets – switched-off proxies stay in the panel only. */
     function list(scope, { enabledOnly = false } = {}) {
-        const s = scopeSql(scope, 'x');
+        const s = visibleSql(scope, 'x');
         const c = createdSql(scope, 'x');
         const on = enabledOnly ? ' AND x.enabled = 1' : '';
         return db.prepare(`${sel} WHERE ${s.where}${c.where}${on} ORDER BY x.name COLLATE NOCASE, x.host, x.id`).all(...s.params, ...c.params).map(shape);
@@ -89,10 +105,13 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
     }
 
     function create(actor, body) {
+        assertAdmin(actor);
         const ownerId = ownerForCreate(actor, body && body.ownerId, users);
         const { value, fields } = normalizeProxy(body);
         if (Object.keys(fields).length) throw E.validation(fields);
-        return shape(get(insert(ownerId, value, actor)));
+        const id = insert(ownerId, value, actor);
+        if (body && Array.isArray(body.shareWith)) return setShares(actor, id, body.shareWith);
+        return shape(get(id));
     }
 
     const dupKey = (v) => `${String(v.host).toLowerCase()}|${v.port}|${v.usernameTemplate}`;
@@ -116,6 +135,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
      * -> { ownerId, plan: [{ action: 'add'|'update'|'skip', reason, existingId, existingName, value }], counts }
      */
     function planBulk(actor, items, ownerIdInput, { onExisting = 'copy', namePattern = '' } = {}) {
+        assertAdmin(actor);
         if (!Array.isArray(items)) throw E.badRequest('items must be an array');
         if (items.length > MAX_BULK) throw E.badRequest(`At most ${MAX_BULK} items per request.`);
         if (!['skip', 'update', 'copy'].includes(onExisting)) throw E.validation({ onExisting: 'Choose skip, update or copy.' });
@@ -207,10 +227,13 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
             }
             return out;
         })();
+        // "Also share with": every imported proxy (new and updated) goes to these users too.
+        if (opts && Array.isArray(opts.shareWith) && opts.shareWith.length && ids.length) shareMany(actor, ids, opts.shareWith, 'share');
         return { items: ids.map((id) => shape(get(id))), added: counts.add, updated: counts.update, skipped: counts.skip };
     }
 
     function update(actor, id, body) {
+        assertAdmin(actor);
         const row = get(id);
         assertCanTouch(actor, row, 'Proxy');
         const { value: v, fields } = normalizeProxy(body);
@@ -226,17 +249,19 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
             // The check history follows the proxy to its new owner.
             if (newOwner) db.prepare('UPDATE proxy_checks SET owner_id = ? WHERE proxy_id = ?').run(newOwner, id);
         })();
+        if (body && Array.isArray(body.shareWith)) return setShares(actor, id, body.shareWith);
         return shape(get(id));
     }
 
     function remove(actor, id) {
+        assertAdmin(actor);
         const row = get(id);
         assertCanTouch(actor, row, 'Proxy');
         db.prepare('DELETE FROM proxies WHERE id = ?').run(id); // checks cascade
     }
 
     function count(scope) {
-        const s = scopeSql(scope, 'x');
+        const s = visibleSql(scope, 'x');
         return db.prepare(`SELECT COUNT(*) FROM proxies x WHERE ${s.where}`).pluck().get(...s.params);
     }
 
@@ -248,8 +273,8 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
         const owners = new Map();
         const ownerOf = (pid) => {
             if (!owners.has(pid)) {
-                const r = isId(pid) ? db.prepare('SELECT owner_id FROM proxies WHERE id = ?').get(pid) : null;
-                owners.set(pid, r && (r.owner_id === actor.id || actor.role === 'admin') ? r.owner_id : null);
+                const r = isId(pid) ? db.prepare('SELECT id, owner_id FROM proxies WHERE id = ?').get(pid) : null;
+                owners.set(pid, canUse(actor, r) ? r.owner_id : null);
             }
             return owners.get(pid);
         };
@@ -282,7 +307,10 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
 
     /** -> { [proxyId]: { results: [...] } }, last `perProxy` per proxy (default 50), oldest -> newest. */
     function stats(scope, { proxyId, perProxy = CHECKS_PER_PROXY } = {}) {
-        const s = scopeSql(scope, 'c');
+        // Checks of every proxy the scope can see (shared ones included, whoever checked them).
+        const s = scope.ownerId
+            ? { where: 'c.proxy_id IN (SELECT id FROM proxies WHERE owner_id = ? UNION SELECT proxy_id FROM proxy_shares WHERE user_id = ?)', params: [scope.ownerId, scope.ownerId] }
+            : { where: '1 = 1', params: [] };
         if (proxyId) {
             s.where += ' AND c.proxy_id = ?';
             s.params = [...s.params, String(proxyId)];
@@ -317,7 +345,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
     function page(scope, { q = '', filter = '', sort = 'score', limit, offset, idsOnly = false } = {}) {
         const n = clampInt(limit, 1, 200, 50);
         const start = clampInt(offset, 0, 1e9, 0);
-        const s = scopeSql(scope, 'x');
+        const s = visibleSql(scope, 'x');
         const c = createdSql(scope, 'x');
         const rows = db.prepare(`${sel} WHERE ${s.where}${c.where} ORDER BY x.name COLLATE NOCASE, x.host, x.id`).all(...s.params, ...c.params);
         const checks = stats(scope, { perProxy: SCORE_WINDOW });
@@ -387,8 +415,76 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
         return rows;
     }
 
+    /** Rows the actor may use (check): own, shared with them, or any for admins. */
+    function usable(actor, ids) {
+        if (!Array.isArray(ids)) throw E.badRequest('ids must be an array');
+        if (ids.length > MAX_BULK) throw E.badRequest(`At most ${MAX_BULK} proxies at once.`);
+        const rows = [];
+        for (const id of new Set(ids.map(String))) {
+            const r = isId(id) ? db.prepare('SELECT * FROM proxies WHERE id = ?').get(id) : null;
+            if (canUse(actor, r)) rows.push(r);
+        }
+        return rows;
+    }
+
+    // ------------------------------------------------------------ sharing ----
+    const validUserIds = (userIds) => {
+        if (!Array.isArray(userIds)) throw E.badRequest('userIds must be an array');
+        const ids = [...new Set(userIds.map(String))];
+        for (const id of ids) if (!users.get(id)) throw E.validation({ userIds: 'Unknown user.' });
+        return ids;
+    };
+
+    /** Replaces who a proxy is shared with (its owner is never listed). -> proxy */
+    function setShares(actor, proxyId, userIds) {
+        assertAdmin(actor);
+        const row = get(proxyId);
+        if (!row) throw E.notFound('Proxy not found.');
+        const ids = validUserIds(userIds).filter((id) => id !== row.owner_id);
+        const t = clock.now();
+        db.transaction(() => {
+            db.prepare('DELETE FROM proxy_shares WHERE proxy_id = ?').run(proxyId);
+            const ins = db.prepare('INSERT OR IGNORE INTO proxy_shares (proxy_id, user_id, created_at, created_by) VALUES (?, ?, ?, ?)');
+            for (const id of ids) ins.run(proxyId, id, t, actor.id);
+        })();
+        return shape(get(proxyId));
+    }
+
+    /** Shares (or stops sharing) many proxies with many users. -> { changed } */
+    function shareMany(actor, proxyIds, userIds, action = 'share') {
+        assertAdmin(actor);
+        if (!['share', 'unshare'].includes(action)) throw E.validation({ action: 'Use share or unshare.' });
+        if (!Array.isArray(proxyIds)) throw E.badRequest('ids must be an array');
+        if (proxyIds.length > MAX_BULK) throw E.badRequest(`At most ${MAX_BULK} proxies at once.`);
+        const uids = validUserIds(userIds);
+        const t = clock.now();
+        const ins = db.prepare('INSERT OR IGNORE INTO proxy_shares (proxy_id, user_id, created_at, created_by) VALUES (?, ?, ?, ?)');
+        const del = db.prepare('DELETE FROM proxy_shares WHERE proxy_id = ? AND user_id = ?');
+        let changed = 0;
+        db.transaction(() => {
+            for (const pid of new Set(proxyIds.map(String))) {
+                const row = isId(pid) ? db.prepare('SELECT id, owner_id FROM proxies WHERE id = ?').get(pid) : null;
+                if (!row) continue;
+                for (const uid of uids) {
+                    if (uid === row.owner_id) continue;
+                    changed += action === 'share' ? ins.run(pid, uid, t, actor.id).changes : del.run(pid, uid).changes;
+                }
+            }
+        })();
+        return { changed };
+    }
+
+    /** Per user: proxies owned and shared with them (admin Users page). -> { [userId]: { own, shared } } */
+    function countsByUser() {
+        const out = {};
+        for (const r of db.prepare('SELECT owner_id AS id, COUNT(*) AS n FROM proxies GROUP BY owner_id').all()) (out[r.id] ||= { own: 0, shared: 0 }).own = r.n;
+        for (const r of db.prepare('SELECT user_id AS id, COUNT(*) AS n FROM proxy_shares GROUP BY user_id').all()) (out[r.id] ||= { own: 0, shared: 0 }).shared = r.n;
+        return out;
+    }
+
     /** Bulk on / off / delete -> { changed } */
     function bulkAction(actor, ids, action) {
+        assertAdmin(actor);
         if (!['enable', 'disable', 'delete'].includes(action)) throw E.validation({ action: 'Use enable, disable or delete.' });
         const rows = touchable(actor, ids);
         const t = clock.now();
@@ -406,7 +502,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
      * source "server". -> [{ id, name, ok, ms, ip, error }]
      */
     async function serverCheck(actor, ids, { concurrency = 8 } = {}) {
-        const rows = touchable(actor, ids);
+        const rows = usable(actor, ids);
         if (rows.length > 100) throw E.badRequest('At most 100 proxies per check.');
         const results = new Array(rows.length);
         let next = 0;
@@ -482,7 +578,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
         return db.prepare('DELETE FROM rs_logs WHERE owner_id = ?').run(actor.id).changes;
     }
 
-    return { list, page, get, create, bulkCreate, previewBulk, update, remove, count, addChecks, stats, bulkAction, serverCheck, addLogs, listLogs, clearLogs };
+    return { setShares, shareMany, countsByUser, list, page, get, create, bulkCreate, previewBulk, update, remove, count, addChecks, stats, bulkAction, serverCheck, addLogs, listLogs, clearLogs };
 }
 
 module.exports = { createProxies, normalizeProxy, SCHEMES };

@@ -1,9 +1,10 @@
 import { get, put } from "../api.js";
 import { el, field, toast, showFormError, busySubmit } from "../ui.js";
-import { EXTS, pageHead } from "../state.js";
+import { EXTS, pageHead, offers } from "../state.js";
+import { keyCard } from "../webshare.js";
 
 export default async function settingsPage() {
-  const { values: v } = await get("/admin/settings");
+  const [{ values: v }, wsKey] = await Promise.all([get("/admin/settings"), offers("proxydeck") ? get("/admin/webshare/key").catch(() => null) : null]);
   const err = el("div", { class: "form-error", hidden: true, role: "alert" });
   const allowSignup = el("input", { type: "checkbox", name: "allowSignup", checked: !!v.allowSignup, testid: "settings-allowSignup" });
   const retention = el("input", { type: "number", name: "logRetentionDays", min: 1, max: 3650, value: v.logRetentionDays ?? 90, testid: "settings-logRetentionDays" });
@@ -24,10 +25,17 @@ export default async function settingsPage() {
       ),
     };
   });
+  const bypass = el("textarea", { rows: 6, spellcheck: "false", placeholder: "example.com", testid: "settings-proxyBypass" });
+  bypass.value = (v.proxyBypass || []).join("\n");
+  const bypassCard = offers("proxydeck") ? el("div", { class: "card" },
+    el("h2", null, "Sites that skip the proxy"),
+    el("p", { class: "hint" }, "One site per line. These load directly, not through the proxy: use it for sites that keep failing through the proxy or don't need it (it also saves bandwidth). \"example.com\" includes its subdomains. The browser's own update and safe-browsing services always skip the proxy. Extensions pick up changes within 5 minutes."),
+    bypass) : null;
   const form = el(
     "form",
     { novalidate: true, testid: "settings-form" },
     err,
+    bypassCard,
     el(
       "div",
       { class: "card" },
@@ -50,12 +58,21 @@ export default async function settingsPage() {
         logRetentionDays: Math.max(1, Number(retention.value) || 90),
         minVersion: Object.fromEntries(perExt.map((p) => [p.x.id, p.minVersion.value.trim() || null])),
         enabled: Object.fromEntries(perExt.map((p) => [p.x.id, p.enabled.checked])),
+        ...(bypassCard ? { proxyBypass: bypass.value.split(/[\s,]+/).filter(Boolean) } : {}),
       };
-      await put("/admin/settings", values);
+      const saved = await put("/admin/settings", values);
+      if (bypassCard) bypass.value = (saved.values.proxyBypass || []).join("\n");
       toast("Settings saved.", "ok");
     } catch (ex) {
-      showFormError(form, err, ex);
+      showFormError(form, err, ex && ex.body && ex.body.fields && ex.body.fields.proxyBypass ? new Error("Sites that skip the proxy: " + ex.body.fields.proxyBypass) : ex);
     }
   }, "Saving…"));
-  return el("div", null, pageHead("Settings"), form);
+  const wsCard = wsKey ? keyCard({
+    title: "Webshare",
+    intro: "Your Webshare API key. Used only to read usage: the whole account on your dashboard, and per user once you link them to a Webshare sub-user (Users → View).",
+    status: wsKey,
+    path: "/admin/webshare/key",
+    testid: "settings-ws-key",
+  }) : null;
+  return el("div", null, pageHead("Settings"), wsCard, form);
 }

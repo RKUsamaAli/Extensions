@@ -48,6 +48,7 @@ export function ownerSelect(onChange, { created = false } = {}) {
 const SUBTITLES = {
   "Dashboard": "Your extensions, devices and access at a glance",
   "ProxyDeck proxies": "Add, check and switch on the proxies your ProxyDeck users get",
+  "Your proxies": "Proxies you can use in ProxyDeck. Your admin adds and changes them; you can check how they work.",
   "Activity": "What the extensions did, newest first",
   "Devices": "Every browser signed in to an extension",
   "My account": "Your profile, password and sign-ins",
@@ -88,6 +89,32 @@ export function ownerField(currentOwnerId, what = "item") {
   for (const u of state.users) if (u.id !== state.user.id) s.append(el("option", { value: u.id }, u.username + (u.role === "admin" ? " (admin)" : "")));
   s.value = currentOwnerId || defaultOwnerId();
   return el("label", { class: "wide" }, "Owner", s, el("div", { class: "hint" }, `The ${what} appears in this user's extension and panel when they sign in. You can still manage it.`));
+}
+
+/**
+ * Admins: checkbox list of users with a filter, for sharing. -> element with .value() (array of ids).
+ * `exclude`: user id left out (the proxy's owner).
+ */
+export function userPicker(selectedIds = [], { exclude = null, testid = "user-picker" } = {}) {
+  const chosen = new Set(selectedIds);
+  const filter = el("input", { type: "search", placeholder: "Find a user…", "aria-label": "Find a user", class: "picker-filter" });
+  const box = el("div", { class: "user-picker-list", role: "group", "aria-label": "Users" });
+  const count = el("span", { class: "hint" });
+  const draw = () => {
+    const q = filter.value.trim().toLowerCase();
+    const list = state.users.filter((u) => u.id !== exclude && (!q || u.username.toLowerCase().includes(q)));
+    box.replaceChildren(...(list.length ? list.map((u) => {
+      const cb = el("input", { type: "checkbox", value: u.id, checked: chosen.has(u.id) });
+      cb.addEventListener("change", () => { cb.checked ? chosen.add(u.id) : chosen.delete(u.id); count.textContent = `${chosen.size} selected`; });
+      return el("label", { class: "check picker-item" }, cb, el("span", { class: "owner-avatar", "aria-hidden": "true" }, u.username[0].toUpperCase()), u.username, u.role === "admin" ? el("span", { class: "hint" }, " admin") : null);
+    }) : [el("span", { class: "hint" }, "No users.")]));
+    count.textContent = `${chosen.size} selected`;
+  };
+  filter.addEventListener("input", draw);
+  draw();
+  const node = el("div", { class: "user-picker", testid }, el("div", { class: "row picker-head" }, filter, count), box);
+  node.value = () => [...chosen].filter((id) => id !== exclude);
+  return node;
 }
 
 /** Owner name, plus "added by …" when someone else (an admin) created it. */

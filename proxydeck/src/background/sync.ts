@@ -98,6 +98,8 @@ export async function bootstrap(): Promise<Bootstrap> {
   await setSession({
     auth: { signedIn: true, apiBase: (await getLocal()).apiBase, user: b.user, entitlement: b.entitlement },
     authError: b.enabled === false ? "ProxyDeck is switched off by the admin right now." : null,
+    bypass: Array.isArray(b.proxyBypass) ? b.proxyBypass.filter((x) => typeof x === "string") : [],
+    bootstrapAt: Date.now(),
   });
   if (b.enabled === false) throw new HubError("ext_disabled", "ProxyDeck is switched off by the admin right now.", 503);
   return b;

@@ -9,7 +9,12 @@ function adminRoutes(services) {
     const { users, settings, configStore, audit } = services;
     const ctx = (req) => ({ ip: req.ip });
 
-    r.get('/users', (_req, res) => res.json({ items: users.list() }));
+    // Each user with counts for the Users page: proxies (own + shared with them) and devices.
+    r.get('/users', (_req, res) => {
+        const px = services.proxies.countsByUser();
+        const dv = services.devices.countsByUser();
+        res.json({ items: users.list().map((u) => ({ ...u, proxies: px[u.id] || { own: 0, shared: 0 }, devices: dv[u.id] || { active: 0, total: 0 } })) });
+    });
     r.post('/users', (req, res) => {
         const u = users.create(req.body || {}, req.actor, ctx(req));
         res.status(201).json({ item: users.adminUser(u) });
@@ -26,6 +31,15 @@ function adminRoutes(services) {
         res.json({ ok: true });
     });
     r.put('/users/:id/entitlements', (req, res) => res.json({ items: users.setEntitlements(req.params.id, (req.body || {}).items, req.actor, ctx(req)) }));
+
+    // Webshare: the admin's API key (usage statistics) and links from users to sub-users.
+    r.get('/webshare/key', (req, res) => res.json(services.webshare.orgStatus(req.actor)));
+    r.put('/webshare/key', async (req, res) => res.json(await services.webshare.setOrgKey(req.actor, (req.body || {}).token)));
+    r.delete('/webshare/key', (req, res) => res.json(services.webshare.removeOrgKey(req.actor)));
+    r.get('/webshare/failing-sites', async (req, res) => res.json(await services.webshare.failingSites(req.actor, { days: req.query.days })));
+    r.get('/webshare/subusers', async (req, res) => res.json({ items: await services.webshare.subusers(req.actor) }));
+    r.get('/users/:id/webshare', (req, res) => res.json(services.webshare.linkOf(req.params.id)));
+    r.put('/users/:id/webshare', async (req, res) => res.json({ subuser: await services.webshare.linkSubuser(req.actor, req.params.id, (req.body || {}).subuserId ?? null) }));
 
     r.get('/settings', (_req, res) => res.json({ values: settings.getAll() }));
     r.put('/settings', (req, res) => {

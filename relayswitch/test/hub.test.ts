@@ -369,10 +369,11 @@ describe("server address", () => {
 
   it("sends the server DIRECT in the test PAC", () => {
     const pac = buildTestPac([prof("abc")], "PROXY 9.9.9.9:80", ["API.example.com"]);
-    const FindProxyForURL = new Function("isPlainHostName", "shExpMatch", "isInNet", `${pac}; return FindProxyForURL;`)(
+    const FindProxyForURL = new Function("isPlainHostName", "shExpMatch", "isInNet", "dnsDomainIs", `${pac}; return FindProxyForURL;`)(
       () => false,
       () => false,
       () => false,
+      (h: string, d: string) => h.endsWith(d),
     ) as (u: string, h: string) => string;
     expect(FindProxyForURL("https://api.example.com/api/v1/x", "api.example.com")).toBe("DIRECT");
     expect(FindProxyForURL("https://other.com/", "other.com")).toBe("PROXY 9.9.9.9:80");

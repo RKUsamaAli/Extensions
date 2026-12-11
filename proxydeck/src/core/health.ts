@@ -1,3 +1,4 @@
+import { hostIn } from "./bypass";
 // Pure helpers that decide whether the proxy is really working (unit-tested).
 
 /** Services that return the caller's IP; tried in order until one answers. */
@@ -40,7 +41,7 @@ export function isDirectUrl(url: string, direct: readonly string[] = []): boolea
   } catch {
     return true;
   }
-  if (direct.some((h) => h.toLowerCase() === host)) return true;
+  if (hostIn(host, direct)) return true;
   if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || !host.includes(".") && !host.includes(":")) return true;
   const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
   if (m) {

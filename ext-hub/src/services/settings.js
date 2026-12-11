@@ -5,6 +5,7 @@
  *   minVersion        oldest extension version allowed to sign in / call the API
  *   enabled           kill switch per extension
  *   logRetentionDays  logs, sightings and checks older than this are deleted
+ *   proxyBypass       sites RelaySwitch never sends through the proxy ("example.com" = it and its subdomains)
  */
 const { EXTS, isExt } = require('../lib/util');
 const { E } = require('../lib/errors');
@@ -13,8 +14,17 @@ const DEFAULTS = Object.freeze({
     allowSignup: false,
     minVersion: { citamate: '0.0.0', relayswitch: '0.0.0' },
     enabled: { citamate: true, relayswitch: true },
-    logRetentionDays: 90
+    logRetentionDays: 90,
+    proxyBypass: []
 });
+
+const HOST_RE = /^(?=.{1,253}$)([a-z0-9-]{1,63}\.)+[a-z0-9-]{2,63}$/;
+/** "https://Www.Example.com/x" / "*.example.com" -> "www.example.com" / "example.com" (null if not a host name). */
+function cleanHost(v) {
+    let h = String(v || '').trim().toLowerCase();
+    h = h.replace(/^[a-z]+:\/\//, '').replace(/[/:?#].*$/, '').replace(/^\*\./, '').replace(/^\.+|\.+$/g, '');
+    return HOST_RE.test(h) ? h : null;
+}
 
 const VERSION_RE = /^\d+(\.\d+){0,3}$/;
 
@@ -30,7 +40,7 @@ function createSettings({ db, clock }) {
             const row = getRow.get(key);
             if (!row) continue;
             const v = JSON.parse(row.value_json);
-            out[key] = typeof DEFAULTS[key] === 'object' && DEFAULTS[key] !== null ? { ...DEFAULTS[key], ...v } : v;
+            out[key] = typeof DEFAULTS[key] === 'object' && DEFAULTS[key] !== null && !Array.isArray(DEFAULTS[key]) ? { ...DEFAULTS[key], ...v } : v;
         }
         return out;
     }
@@ -45,6 +55,20 @@ function createSettings({ db, clock }) {
             const n = Number(patch.logRetentionDays);
             if (!Number.isInteger(n) || n < 1 || n > 3650) fields.logRetentionDays = 'Enter a number of days (1–3650).';
             else next.logRetentionDays = n;
+        }
+        if ('proxyBypass' in patch) {
+            const list = Array.isArray(patch.proxyBypass) ? patch.proxyBypass : String(patch.proxyBypass || '').split(/[\s,]+/);
+            const out = [];
+            const bad = [];
+            for (const v of list) {
+                if (!String(v).trim()) continue;
+                const h = cleanHost(v);
+                if (!h) bad.push(String(v).slice(0, 60));
+                else if (!out.includes(h)) out.push(h);
+            }
+            if (bad.length) fields.proxyBypass = `Not a site name: ${bad.slice(0, 3).join(', ')}`;
+            else if (out.length > 300) fields.proxyBypass = 'At most 300 sites.';
+            else next.proxyBypass = out.sort();
         }
         for (const key of ['minVersion', 'enabled']) {
             if (!(key in patch)) continue;
@@ -77,4 +101,4 @@ function createSettings({ db, clock }) {
     return { getAll, update, DEFAULTS, EXTS };
 }
 
-module.exports = { createSettings, DEFAULTS };
+module.exports = { createSettings, DEFAULTS, cleanHost };
