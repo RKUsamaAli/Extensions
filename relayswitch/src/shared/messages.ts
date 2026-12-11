@@ -105,27 +105,52 @@ export type MenuReply = { ok: true; menu: MenuState } | { ok: false; error: stri
 /** Long actions (connect + IP check, bulk add) finish well within this. */
 const REPLY_TIMEOUT_MS = 30_000;
 
-export async function send(msg: Message): Promise<Reply> {
+/** Messages that only read state: safe to send again when the background was asleep. */
+const READ_ONLY = new Set<string>(["getAuth", "getState", "listProfiles"]);
+/** Waits per try for a read-only message. Mobile browsers (Kiwi and others on Android)
+ * stop the background often; the first message wakes it, which can take several seconds. */
+const READ_TRIES_MS = [8_000, 10_000, 15_000];
+
+const NOT_READY = /Receiving end does not exist|Could not establish connection|message port closed/i;
+const NO_ANSWER =
+  "RelaySwitch's background didn't answer. Close this page and open it again, or reload the extension. " +
+  "If it keeps happening, this browser may not support RelaySwitch.";
+
+function sendOnce(msg: Message, ms: number): Promise<Reply | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<Reply>((resolve) => {
-    timer = setTimeout(
-      () =>
-        resolve({
-          ok: false,
-          error:
-            "RelaySwitch's background didn't answer. Reload the extension. If it keeps happening, this browser may not support RelaySwitch.",
-        }),
-      msg.type === "getAuth" ? 8_000 : REPLY_TIMEOUT_MS,
-    );
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
   });
-  try {
-    const reply = Promise.resolve(chrome.runtime.sendMessage(msg) as Promise<Reply | undefined>).then(
-      (r): Reply => r ?? { ok: false, error: "No answer from RelaySwitch. Reload the extension." },
-    );
-    return await Promise.race([reply, timeout]);
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  } finally {
-    clearTimeout(timer);
+  const reply = Promise.resolve(chrome.runtime.sendMessage(msg) as Promise<Reply | undefined>).then(
+    (r): Reply => r ?? { ok: false, error: "No answer from RelaySwitch. Reload the extension." },
+  );
+  return Promise.race([reply, timeout]).finally(() => clearTimeout(timer));
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Sends a message to the background. Read-only messages are tried again when the
+ * background is still waking up (no answer in time, or "receiving end does not exist")
+ * instead of showing an error at once.
+ */
+export async function send(msg: Message): Promise<Reply> {
+  // getAuth answers from storage at once, so no answer means the background is asleep:
+  // ask again. Others (getState may load from the server) get one long wait, but every
+  // read-only message is sent again when the browser says the background isn't ready.
+  const attempts = READ_ONLY.has(msg.type) ? READ_TRIES_MS.length : 1;
+  let lastError = NO_ANSWER;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const r = await sendOnce(msg, msg.type === "getAuth" ? (READ_TRIES_MS[i] ?? 15_000) : REPLY_TIMEOUT_MS);
+      if (r) return r;
+      if (msg.type !== "getAuth") break;
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      if (!NOT_READY.test(text)) return { ok: false, error: text };
+      lastError = NO_ANSWER;
+      if (i + 1 < attempts) await pause(700);
+    }
   }
+  return { ok: false, error: lastError };
 }
