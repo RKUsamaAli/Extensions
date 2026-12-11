@@ -149,7 +149,10 @@ function dataRoutes(services) {
         proxies.remove(req.actor, req.params.id);
         res.json({ ok: true });
     });
-    rs.get('/checks', (req, res) => res.json({ stats: proxies.stats(scopeOf(req), { proxyId: req.query.proxyId }) }));
+    rs.get('/checks', (req, res) => {
+        const stats = proxies.stats(scopeOf(req), { proxyId: req.query.proxyId });
+        res.json({ stats, ipInfo: proxies.ipInfoFor(stats) });
+    });
     rs.post('/checks', (req, res) => res.json({ saved: proxies.addChecks(req.actor, items(req)) }));
     rs.get('/logs', (req, res) => res.json({ items: proxies.listLogs(scopeOf(req), { limit: req.query.limit }) }));
     rs.post('/logs', (req, res) => res.json({ saved: proxies.addLogs(req.actor, items(req)) }));

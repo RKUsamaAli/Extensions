@@ -1,7 +1,7 @@
 // ProxyDeck proxies.
 import { get, post, put, del, qs } from "../api.js";
 import { el, table, scrollTable, skeletonTiles, skeletonDetail, drawer, confirmDialog, toast, toastError, field, input, select, formValues, fmtTime, badge, ago } from "../ui.js";
-import { scoreOf, scoreBand, SCORE_WINDOW } from "../proxyScore.js";
+import { scoreOf, scoreBand, SCORE_WINDOW, reputationLabel } from "../proxyScore.js";
 import { state, ownerParam, ownerSelect, pageHead, showOwner, ownerField, ownerCell, defaultOwnerId, isAdmin, userPicker } from "../state.js";
 import { parseProxyList } from "../proxyParse.js";
 
@@ -212,6 +212,17 @@ function openShare(ids, onDone, one = null) {
   });
 }
 
+/** IP reputation (proxycheck.io, if switched on in Settings) as a small badge. */
+function repBadge(rep) {
+  const r = reputationLabel(rep);
+  if (!r) return null;
+  // Short in the list (the risk, or the first flag); everything in the tooltip.
+  const b = badge(r.text.split(" · ")[0], r.tone);
+  b.title = r.title;
+  b.dataset.testid = "rep-badge";
+  return el("div", null, b);
+}
+
 const BAND = { good: ["Good", "ok"], fair: ["Fair", "warn"], poor: ["Poor", "bad"], none: ["Not checked", ""] };
 const pct = (x) => Math.round(x * 100) + "%";
 
@@ -260,7 +271,11 @@ function proxyIdentity(r) {
 /** Score as a small coloured ring with the number inside (band in the tooltip). */
 function scoreRing(sc) {
   const band = scoreBand(sc.value);
-  const ring = el("div", { class: "ring " + (band === "none" ? "none" : BAND[band][1]), title: band === "none" ? "Not checked yet" : `Score ${sc.value}/100 · ${BAND[band][0]}` },
+  // Over 24 h old: greyed out, the number may no longer be true.
+  const title = band === "none" ? "Not checked yet"
+    : sc.stale ? `Not checked recently (last check ${ago(sc.lastChecked)}). Use Check now.`
+    : `Score now ${sc.value}/100 · ${BAND[band][0]} · exit IP ${sc.lastIp || "?"}, checked ${ago(sc.lastChecked)}`;
+  const ring = el("div", { class: "ring " + (band === "none" ? "none" : BAND[band][1]) + (sc.stale ? " stale" : ""), title },
     el("b", null, band === "none" ? "–" : String(sc.value)));
   ring.style.setProperty("--p", band === "none" ? 0 : sc.value);
   return ring;
@@ -285,6 +300,7 @@ const FILTERS = [
   ["fair", "Fair (50–79)"],
   ["poor", "Poor (<50)"],
   ["failing", "Latest check failed"],
+  ["stale", "Not checked in 24 h"],
   ["none", "Not checked"],
   ["enabled", "On (sent to ProxyDeck)"],
   ["disabled", "Off (hidden from ProxyDeck)"],
@@ -314,7 +330,7 @@ export default async function proxiesPage() {
     summary.textContent = "";
     summary.append(
       tile(String(m.total), "Proxies", m.disabled ? `${m.disabled} switched off` : "all switched on", "sum-total", ""),
-      tile(String(m.checked), "Checked", m.neverChecked ? `${m.neverChecked} not checked yet` : "all checked", "sum-checked"),
+      tile(String(m.checked), "Checked", [m.neverChecked ? `${m.neverChecked} not checked yet` : "", m.stale ? `${m.stale} not in 24 h` : ""].filter(Boolean).join(" · ") || "all checked recently", "sum-checked"),
       tile(String(m.good), "Healthy", "score 80 or more", "sum-good", m.good ? "good" : ""),
       tile(String(m.failing), "Failing", "latest check failed", "sum-failing", m.failing ? "bad" : ""),
       tile(m.successRatio === null ? "—" : pct(m.successRatio), "Success rate", m.lastChecked ? "last check " + ago(m.lastChecked) : "no checks yet", "sum-success"),
@@ -425,13 +441,13 @@ export default async function proxiesPage() {
       {
         label: "Last check",
         class: "c-last",
-        render: ({ score: sc }) => {
+        render: ({ score: sc, reputation }) => {
           if (!sc.samples) return badge("Not checked");
           // Status + age, then the error (failed) or the exit IP (working).
           const second = !sc.lastOk && sc.lastError
             ? el("div", { class: "hint ellipsis", title: sc.lastError }, sc.lastError)
             : sc.lastIp ? el("div", { class: "mono ip-chip", title: "Exit IP of the last working check" }, sc.lastIp) : null;
-          return el("div", { class: "last" }, el("div", { class: "last-top" }, sc.lastOk ? badge("OK", "ok") : badge("Failed", "bad"), el("span", { class: "hint", title: fmtTime(sc.lastChecked) }, ago(sc.lastChecked))), second);
+          return el("div", { class: "last" }, el("div", { class: "last-top" }, sc.lastOk ? badge(sc.lastMs !== null ? `OK · ${sc.lastMs} ms` : "OK", "ok") : badge("Failed", "bad"), el("span", { class: "hint", title: fmtTime(sc.lastChecked) }, ago(sc.lastChecked))), second, repBadge(reputation), sc.stale ? el("div", { class: "hint", testid: "row-stale" }, "Not checked recently") : null);
         },
       },
     ];
@@ -514,7 +530,7 @@ export default async function proxiesPage() {
     try {
       const c = await get("/proxydeck/checks" + qs({ owner: ownerParam(), proxyId: r.id }));
       if (my !== detailSeq) return;
-      renderDetail(r, (c.stats && c.stats[r.id] && c.stats[r.id].results) || []);
+      renderDetail(r, (c.stats && c.stats[r.id] && c.stats[r.id].results) || [], c.ipInfo || {});
     } catch (e) {
       if (my === detailSeq) detail.replaceChildren(el("p", { class: "form-error" }, e.message || "Could not load the details."));
     }
@@ -528,8 +544,9 @@ export default async function proxiesPage() {
     markSelected();
   }
 
-  function renderDetail(r, results) {
-    const sc = scoreOf(results);
+  function renderDetail(r, results, ipInfo = {}) {
+    const sc = scoreOf(results, Date.now());
+    const rep = reputationLabel((sc.lastIp && ipInfo[sc.lastIp]) || r.reputation);
     const band = scoreBand(sc.value);
     const server = `${r.host}:${r.port}`;
     const ident = proxyIdentity(r);
@@ -548,13 +565,19 @@ export default async function proxiesPage() {
       el("div", { class: "d-score" },
         scoreRing(sc),
         el("div", null,
-          el("strong", null, band === "none" ? "Not checked yet" : `${BAND[band][0]} · ${sc.value}/100`),
+          el("strong", { testid: "detail-score" }, band === "none" ? "Not checked yet" : sc.stale ? `Not checked recently · ${sc.value}/100` : `${BAND[band][0]} · ${sc.value}/100`),
+          sc.lastChecked ? el("div", { class: "now-line", testid: "detail-now", title: "The latest check alone: how the proxy does right now" },
+            el("span", { class: "hint" }, "Now "),
+            sc.lastOk ? badge(sc.lastMs !== null ? `Working · ${sc.lastMs} ms` : "Working", "ok") : badge("Failed", "bad"),
+            el("span", { class: "hint" }, ` ${ago(sc.lastChecked)}` + (sc.stale ? " — press Check now" : ""))) : null,
           el("div", { class: "hint" }, r.enabled ? "On: sent to ProxyDeck" : "Off: hidden from ProxyDeck"))),
       el("div", { class: "d-stats" },
-        stat("Success", sc.samples ? `${pct(sc.reliability)} (${sc.okCount}/${sc.samples})` : "—"),
+        stat("This IP, last 24 h", sc.samples ? `${pct(sc.reliability)} (${sc.okCount}/${sc.samples})` : "—"),
+        stat("Reliability (7 days)", sc.week.total ? `${pct(sc.week.ok / sc.week.total)} (${sc.week.ok}/${sc.week.total})` : "—"),
         stat("Median speed", sc.medianMs === null ? "—" : sc.medianMs + " ms"),
-        stat("Last check", sc.samples ? ago(sc.lastChecked) : "—"),
-        stat("Exit IP", sc.lastIp || "—")),
+        stat("Exit IP", sc.lastIp ? sc.lastIp + (sc.ipSince ? ` · since ${ago(sc.ipSince)}` : "") : "—"),
+        rep ? el("div", { class: "d-stat", title: rep.title, testid: "detail-reputation" }, el("span", { class: "hint" }, "IP reputation"), badge(rep.text, rep.tone)) : null),
+      el("p", { class: "hint" }, "Score now: only the current exit IP's checks from the 24 h before the latest check (old IPs of a rotating proxy don't count; a check 6 h older counts half). 70 points for how often it works, 30 for speed, minus 15 if the latest check failed. Reliability (7 days) counts every check of every IP."),
       results.length ? el("div", { class: "d-spark" }, sparkline(results)) : null,
       el("div", { class: "d-actions" },
         el("button", { type: "button", class: "btn small primary", testid: "detail-check", onclick: async () => { await checkNow([r.id]); selectProxy(loadedRows.find((x) => x.id === r.id) || r); } }, "Check now"),

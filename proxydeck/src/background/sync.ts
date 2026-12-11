@@ -1,6 +1,7 @@
 // Everything the worker does with the OrbitHub server: sign-in, loading the
 // user's proxies/scores/logs into session storage, saving changes, sending
 // logs and checks in batches, and the one-time upload of old local data.
+import type { IpReputation } from "../core/reputation";
 import {
   chunk,
   checksToStats,
@@ -139,7 +140,7 @@ export function loadAll(force = false): Promise<void> {
       const owner = admin && (await getLocal()).allUsers ? "?owner=all" : "";
       const [proxies, checks, logs] = await Promise.all([
         hub.get<{ items: ServerProxy[] }>(`/${EXT}/proxies${owner}`),
-        hub.get<{ stats: Record<string, { results: CheckResult[] }> }>(`/${EXT}/checks${owner}`),
+        hub.get<{ stats: Record<string, { results: CheckResult[] }>; ipInfo?: Record<string, IpReputation> }>(`/${EXT}/checks${owner}`),
         hub.get<{ items: LogEntry[] }>(`/${EXT}/logs?limit=${LOG_LIMIT}`),
       ]);
       const list = (proxies.items ?? []).map(toProfile);
@@ -153,6 +154,7 @@ export function loadAll(force = false): Promise<void> {
         await setSession({
           profiles: list,
           stats: checksToStats(checks.stats),
+          ipInfo: checks.ipInfo && typeof checks.ipInfo === "object" ? checks.ipInfo : {},
           // Keep entries recorded locally that are still on their way.
           logs: [...(logs.items ?? []), ...s.pendingLogs].slice(-LOG_LIMIT),
           loadedAt: Date.now(),

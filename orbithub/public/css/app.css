@@ -1035,3 +1035,8 @@ html.api-busy .appbar::after {
 .ws-note { padding: 0.5rem 0.75rem; border-radius: var(--radius); font-size: 0.8125rem; }
 .ws-note.warn { background: var(--warn-soft); color: var(--warn); }
 .ws-usage .mini-main .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Score older than 24 h: greyed out. */
+.ring.stale { --c: var(--border-strong); opacity: 0.6; }
+.ring.stale b { color: var(--muted, inherit); }
+.now-line { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; margin-top: 0.15rem; }

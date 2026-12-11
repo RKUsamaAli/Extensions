@@ -37,6 +37,7 @@ import {
 } from "./sync";
 import { cancelTests, runTests } from "./tester";
 import { checkExitIp, LoginRefused } from "./ipcheck";
+import { checkErrorText, deviceOnline, isConnectionError } from "../core/netcheck";
 import { isDirectUrl, recentlyOk, SITE_ERROR_GRACE_MS } from "../core/health";
 import { LoginChallenges, within } from "../core/auth";
 import { syncFloatingButton } from "./fab";
@@ -361,7 +362,13 @@ async function runIpCheck(): Promise<void> {
       // A single 407 is often a stale login Chrome kept for this proxy (another username on
       // the same gateway, or an old connection), not a wrong password. Make Chrome forget it
       // and ask again, then check once more before calling it a failure.
-      if (!(err instanceof LoginRefused)) throw err;
+      if (!(err instanceof LoginRefused)) {
+        // No connection at all (often right after waking from sleep or a network change,
+        // before Wi-Fi is back): wait a moment and try once more.
+        if (!isConnectionError(errorText(err))) throw err;
+        await new Promise((r) => setTimeout(r, 4_000));
+        return checkExitIp();
+      }
       const p = await activeProfile();
       await log({ level: "info", event: "ip_check_retry", ...who(p), detail: "407 · asking for the login again" });
       if (p) await forgetProxyLogin(p).catch(() => {});
@@ -386,13 +393,17 @@ async function runIpCheck(): Promise<void> {
     // turnOff may already have set auth_failed (or off) during the check.
     if (status === "auth_failed" || status === "off" || !(await getLocal()).enabled) {
       // keep it
+    } else if (isConnectionError(errorText(err)) && !(await deviceOnline((await getLocal()).apiBase, { onLine: navigator.onLine }))) {
+      // This device has no internet right now: not the proxy's fault, so it doesn't count
+      // against its score. The check every minute turns it green once the network is back.
+      await setSession({ status: "error", softError: true, statusDetail: "No internet connection", exitIp: null, latencyMs: null });
     } else if (recentlyOk(lastOkAt, Date.now())) {
       // Pages load through the proxy, only the IP services didn't answer: it works.
       await setSession({ status: "connected", statusDetail: "Couldn't check the IP · pages are loading", exitIp: null, latencyMs: null });
     } else {
       // Soft: the next page that loads (or the retry every minute) turns it green.
-      await setSession({ status: "error", softError: true, statusDetail: errorText(err) });
-      if (p) await recordResult(p.id, { t: Date.now(), ok: false, error: errorText(err), source: "use" });
+      await setSession({ status: "error", softError: true, statusDetail: checkErrorText(errorText(err)) });
+      if (p) await recordResult(p.id, { t: Date.now(), ok: false, error: checkErrorText(errorText(err)), source: "use" });
     }
   }
   await updateBadge();
@@ -520,9 +531,11 @@ async function assertNotTesting(type: string): Promise<void> {
   if (testRun?.running) throw new Error("Proxy test in progress. Wait for it or cancel it first.");
 }
 
-async function scores(): Promise<Record<string, number | null>> {
+async function scoreInfo(): Promise<{ scores: Record<string, number | null>; stale: string[] }> {
   const { profiles, stats } = await getSession();
-  return Object.fromEntries(profiles.map((p) => [p.id, scoreOf(stats[p.id]?.results ?? []).value]));
+  const now = Date.now();
+  const all = profiles.map((p) => [p.id, scoreOf(stats[p.id]?.results ?? [], now)] as const);
+  return { scores: Object.fromEntries(all.map(([id, s]) => [id, s.value])), stale: all.filter(([, s]) => s.stale).map(([id]) => id) };
 }
 
 /** Messages that work while signed out. */
@@ -608,7 +621,7 @@ async function handle(msg: Message): Promise<Reply> {
     state: await runtimeState(),
     profiles: auth.signedIn ? await cachedProfiles() : [],
     settings,
-    scores: auth.signedIn ? await scores() : {},
+    ...(auth.signedIn ? await scoreInfo() : { scores: {}, stale: [] }),
     check,
     support: await supportReply(),
     auth,
@@ -661,7 +674,7 @@ async function handlePage(msg: PageMessage): Promise<MenuReply> {
   const { enabled, fabPos } = await getLocal();
   const profiles = signedIn ? await cachedProfiles() : [];
   const state = await runtimeState();
-  const scoreMap = signedIn ? await scores() : {};
+  const { scores: scoreMap, stale } = signedIn ? await scoreInfo() : { scores: {}, stale: [] as string[] };
   return {
     ok: true,
     menu: {
@@ -671,7 +684,7 @@ async function handlePage(msg: PageMessage): Promise<MenuReply> {
       status: state.status,
       softError: !!state.softError,
       exitIp: state.exitIp,
-      items: [...profiles].sort(byBestScore<ProxyProfile>(scoreMap, displayName)).map((p) => ({ id: p.id, name: displayName(p), score: scoreMap[p.id] ?? null })),
+      items: [...profiles].sort(byBestScore<ProxyProfile>(scoreMap, displayName)).map((p) => ({ id: p.id, name: displayName(p), score: scoreMap[p.id] ?? null, ...(stale.includes(p.id) ? { stale: true } : {}) })),
       pos: fabPos,
     },
   };

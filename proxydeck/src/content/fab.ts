@@ -129,7 +129,7 @@ function mount(): void {
     sw.hidden = !m.signedIn;
 
     const rows: HTMLButtonElement[] = [];
-    const row = (label: string, selected: boolean, onPick: () => void, score?: number | null, detail?: string) => {
+    const row = (label: string, selected: boolean, onPick: () => void, score?: number | null, detail?: string, stale?: boolean) => {
       const b = document.createElement("button");
       b.className = "item" + (selected ? " sel" : "");
       b.setAttribute("role", "menuitemradio");
@@ -152,6 +152,10 @@ function mount(): void {
         const badge = document.createElement("span");
         badge.className = `score ${scoreBand(score)}`;
         badge.textContent = score === null ? "–" : String(score);
+        if (stale) {
+          badge.classList.add("stale");
+          badge.title = "Not checked recently";
+        }
         badge.title = score === null ? "Not tested yet" : `Score ${score}/100`;
         b.append(badge);
       }
@@ -182,7 +186,7 @@ function mount(): void {
       (item.owner ? `${item.owner} · ` : "") + (on ? (m.status === "connected" ? "In use now" : "Selected") : item.lastUsed ? `Used ${formatAgo(item.lastUsed)}` : "Not used yet");
     const proxyRow = (item: MenuState["items"][number]) => {
       const on = m.enabled && item.id === m.activeId;
-      row(item.name, on, () => void act({ type: "menuConnect", id: item.id }), item.score, used(item, on));
+      row(item.name, on, () => void act({ type: "menuConnect", id: item.id }), item.score, used(item, on), item.stale);
     };
     const current = m.enabled ? m.items.find((i) => i.id === m.activeId) : undefined;
     if (current) proxyRow(current);
@@ -438,6 +442,7 @@ const CSS = `
 .menu .score.good { background: #e4f6ea; color: #15803d; }
 .menu .score.fair { background: #fdf1e2; color: #b45309; }
 .menu .score.poor { background: #fdeaea; color: #dc2626; }
+.menu .score.stale { opacity: 0.55; filter: grayscale(1); }
 .menu .empty, .menu .err { padding: 8px; color: #5b6477; font-size: 12px; }
 .menu .err { color: #dc2626; }
 @keyframes rs-spin { to { transform: rotate(360deg); } }

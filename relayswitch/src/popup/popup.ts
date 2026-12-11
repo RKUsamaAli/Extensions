@@ -17,6 +17,7 @@ const SEARCH_MIN = 5; // search shows only when there are more proxies than this
 let lastProfiles: ProxyProfile[] = [];
 let lastState: RuntimeState | null = null;
 let lastScores: Record<string, number | null> = {};
+let lastStale = new Set<string>();
 let unsupported = false;
 let signedIn = false;
 
@@ -66,6 +67,7 @@ async function run(msg: Message): Promise<void> {
     errorEl.hidden = true;
     fabToggle.checked = reply.settings.floatingButton;
     lastScores = reply.scores;
+    lastStale = new Set(reply.stale ?? []);
     unsupported = !reply.support.canProxy;
     $("unsupported").hidden = !unsupported;
     $("unsupportedText").textContent = !unsupported
@@ -125,7 +127,7 @@ function render(state: RuntimeState, profiles: ProxyProfile[]): void {
       const opt = document.createElement("option");
       opt.value = p.id;
       const score = lastScores[p.id];
-      opt.textContent = score === null || score === undefined ? displayName(p) : `${displayName(p)}  ·  ${score}/100`;
+      opt.textContent = score === null || score === undefined ? displayName(p) : `${displayName(p)}  ·  ${score}/100${lastStale.has(p.id) ? " (old)" : ""}`;
       opt.selected = p.id === state.activeProfileId;
       return opt;
     }),

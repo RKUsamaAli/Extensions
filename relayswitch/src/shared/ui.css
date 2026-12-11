@@ -72,3 +72,6 @@ label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px
 .signin button.primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .account { gap: 8px; align-items: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
 .account .account-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Latest check over 24 h old: greyed out, the number may no longer be true. */
+.score.stale { opacity: 0.55; filter: grayscale(1); }

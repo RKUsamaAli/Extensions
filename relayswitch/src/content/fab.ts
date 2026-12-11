@@ -107,7 +107,7 @@ function mount(): void {
     fab.title = m.enabled && active ? `RelaySwitch: ${active.name}` : "RelaySwitch: off";
 
     const rows: HTMLButtonElement[] = [];
-    const row = (label: string, selected: boolean, onPick: () => void, score?: number | null) => {
+    const row = (label: string, selected: boolean, onPick: () => void, score?: number | null, stale?: boolean) => {
       const b = document.createElement("button");
       b.className = "item" + (selected ? " sel" : "");
       b.setAttribute("role", "menuitemradio");
@@ -120,6 +120,10 @@ function mount(): void {
         const badge = document.createElement("span");
         badge.className = `score ${scoreBand(score)}`;
         badge.textContent = score === null ? "–" : String(score);
+        if (stale) {
+          badge.classList.add("stale");
+          badge.title = "Not checked recently";
+        }
         badge.title = score === null ? "Not tested yet" : `Score ${score}/100`;
         b.append(badge);
       }
@@ -147,7 +151,7 @@ function mount(): void {
     }
     row("Off (direct)", !m.enabled, () => void act({ type: "menuOff" }));
     for (const item of m.items) {
-      row(item.name, m.enabled && item.id === m.activeId, () => void act({ type: "menuConnect", id: item.id }), item.score);
+      row(item.name, m.enabled && item.id === m.activeId, () => void act({ type: "menuConnect", id: item.id }), item.score, item.stale);
     }
     search.hidden = m.items.length <= SEARCH_MIN;
     if (search.hidden) search.value = "";
@@ -329,6 +333,7 @@ const CSS = `
 .menu .score.good { background: #e3f4e5; color: #1f6b25; }
 .menu .score.fair { background: #fff1d6; color: #8a5a00; }
 .menu .score.poor { background: #fde4e4; color: #a32020; }
+.menu .score.stale { opacity: 0.55; filter: grayscale(1); }
 .fab.working .dot { background: #f9a825; animation: rs-pulse 1s ease-in-out infinite; }
 @keyframes rs-spin { to { transform: rotate(360deg); } }
 @keyframes rs-pulse { 50% { opacity: .35; } }

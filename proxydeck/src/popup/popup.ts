@@ -17,6 +17,7 @@ const SEARCH_MIN = 5; // search shows only when there are more proxies than this
 let lastProfiles: ProxyProfile[] = [];
 let lastState: RuntimeState | null = null;
 let lastScores: Record<string, number | null> = {};
+let lastStale = new Set<string>();
 let lastUsed: Record<string, number> = {};
 let shownActive: string | null = null;
 let myId: string | null = null;
@@ -94,6 +95,7 @@ async function run(msg: Message): Promise<void> {
     errorEl.hidden = true;
     fabToggle.checked = reply.settings.floatingButton;
     lastScores = reply.scores;
+    lastStale = new Set(reply.stale ?? []);
     lastUsed = reply.lastUsed ?? {};
     unsupported = !reply.support.canProxy;
     $("unsupported").hidden = !unsupported;
@@ -217,7 +219,9 @@ function proxyItem(p: ProxyProfile, checked: boolean, state: RuntimeState): HTML
   b.title = `${displayName(p)} · ${p.scheme.toUpperCase()} ${p.host}:${p.port}`;
   const value = lastScores[p.id];
   const score = el("span", `score ${scoreBand(value ?? null)}`, value === null || value === undefined ? "–" : String(value));
-  score.title = value === null || value === undefined ? "Not tested yet" : `Score ${value}/100`;
+  const stale = lastStale.has(p.id);
+  if (stale) score.classList.add("stale");
+  score.title = value === null || value === undefined ? "Not tested yet" : stale ? `Score ${value}/100 · not checked recently` : `Score ${value}/100`;
   const top = el("div", "card-top");
   top.append(el("span", "cc", (p.country || p.scheme.replace(/\d+$/, "")).toUpperCase().slice(0, 5)), score);
   const used = checked
