@@ -49,6 +49,9 @@ function loadConfig(env = process.env) {
         apiRateLimitRpm: int(env.API_RATE_LIMIT_RPM, 600),
         logLevel: env.LOG_LEVEL || (env.NODE_ENV === 'test' ? 'silent' : 'info'),
         /** Release folder name, set by ecosystem.config.js on a server deployed with deploy/deploy.sh. */
+        /** Optional IP reputation (Settings): proxycheck.io API key; empty = keyless, 100 lookups a day. */
+        proxycheckKey: env.PROXYCHECK_KEY || '',
+        proxycheckApiBase: env.PROXYCHECK_API_BASE || 'https://proxycheck.io',
         release: env.APP_RELEASE || ''
     };
 }

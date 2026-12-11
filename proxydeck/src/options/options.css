@@ -92,3 +92,5 @@ label.inline { margin: 0; }
 #list:empty { display: none; }
 #logs:empty { display: none; }
 #list .badge.owner { color: var(--accent); background: var(--accent-soft); }
+
+.stale-note { color: var(--warn); }

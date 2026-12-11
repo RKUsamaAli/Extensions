@@ -189,7 +189,7 @@ test('maintenance deletes old logs, checks, sightings and dead sessions', () => 
     s.proxies.addLogs(ali, [{ t: old, event: 'x' }]);
     s.proxies.addChecks(ali, [{ proxyId: p.id, t: old, ok: true }]);
     const out = s.maintenance();
-    assert.deepEqual(out, { cm_logs: 1, cm_sightings: 1, rs_logs: 1, proxy_checks: 1, cm_alerts: 0, check_claims: 0, auth_sessions: 0 });
+    assert.deepEqual(out, { cm_logs: 1, cm_sightings: 1, rs_logs: 1, proxy_checks: 1, cm_alerts: 0, check_claims: 0, auth_sessions: 0, ip_reputation: 0 });
     assert.deepEqual(s.activity.listLogs(scopeFor(ali)).map((l) => l.id), ['new']);
 });
 
@@ -292,7 +292,7 @@ test('proxies page: server-side score, filter, sort, paging and a summary of all
     assert.equal(all.nextOffset, 2);
     assert.deepEqual(
         { ...all.summary, lastChecked: undefined },
-        { total: 4, disabled: 0, checked: 3, neverChecked: 1, good: 1, fair: 2, poor: 0, none: 1, failing: 1, successRatio: (20 + 15 + 10) / 60, medianMs: 300, lastChecked: undefined }
+        { total: 4, disabled: 0, checked: 3, neverChecked: 1, good: 1, fair: 2, poor: 0, none: 1, failing: 1, stale: 0, successRatio: (20 + 15 + 10) / 60, medianMs: 300, lastChecked: undefined }
     );
     const rest = s.proxies.page(scope, { limit: 2, offset: 2 });
     assert.deepEqual(rest.items.map((p) => p.name), ['broken', 'never'], 'never-checked last');
@@ -311,10 +311,32 @@ test('proxies page: server-side score, filter, sort, paging and a summary of all
 
 test('score formula matches RelaySwitch', () => {
     const { scoreOf } = require('../src/lib/score');
+    const H = 3600 * 1000;
     assert.equal(scoreOf([]).value, null);
-    assert.equal(scoreOf([{ t: 1, ok: true, ms: 250, ip: 'a' }, { t: 2, ok: false }]).value, 50);
-    assert.equal(scoreOf([{ t: 1, ok: true, ms: 3000 }]).value, 70);
-    assert.equal(scoreOf(Array.from({ length: 30 }, (_, i) => ({ t: i, ok: i >= 10, ms: 300 }))).value, 100, 'only the last 20 count');
+    assert.equal(scoreOf([{ t: 1, ok: true, ms: 250, ip: 'a' }, { t: 2, ok: false }], 3).value, 50);
+    assert.equal(scoreOf([{ t: 1, ok: true, ms: 3000 }], 2).value, 70);
+    // A rotating proxy: the old IP failed a lot, then the IP changed. Only the new IP counts.
+    const rot = [
+        ...Array.from({ length: 10 }, (_, i) => ({ t: i * H, ok: i % 2 === 0, ms: 300, ip: i % 2 === 0 ? 'old' : undefined })),
+        { t: 11 * H, ok: false },
+        { t: 12 * H, ok: true, ms: 300, ip: 'new' },
+        { t: 13 * H, ok: true, ms: 300, ip: 'new' }
+    ];
+    const sc = scoreOf(rot, 13 * H);
+    assert.equal(sc.value, 100, 'failures of the old IP and while it changed do not count');
+    assert.equal(sc.lastIp, 'new');
+    assert.equal(sc.ipSince, 12 * H);
+    assert.equal(sc.samples, 2);
+    assert.deepEqual(sc.week, { ok: 7, total: 13 }, '7-day reliability counts every IP');
+    // Only the 24 h before the latest check, newer checks count more.
+    const old = [{ t: 0, ok: false }, { t: 1, ok: true, ms: 300, ip: 'a' }, { t: 30 * H, ok: true, ms: 300, ip: 'a' }];
+    assert.equal(scoreOf(old, 30 * H).value, 100, 'checks over 24 h older than the latest are left out');
+    const w = scoreOf([{ t: 0, ok: false }, { t: 1, ok: true, ms: 300, ip: 'a' }, { t: 12 * H, ok: false }, { t: 12 * H + 1, ok: true, ms: 300, ip: 'a' }], 12 * H + 1);
+    assert.ok(w.reliability > 0.5 && w.reliability < 1, 'a 12 h older failure counts a quarter');
+    // Freshness
+    assert.equal(scoreOf([{ t: 0, ok: true, ms: 300, ip: 'a' }], 23 * H).stale, false);
+    assert.equal(scoreOf([{ t: 0, ok: true, ms: 300, ip: 'a' }], 25 * H).stale, true);
+    assert.deepEqual(scoreOf([{ t: 0, ok: true, ms: 300, ip: 'a' }], 8 * 24 * H).week, { ok: 0, total: 0 });
 });
 
 test('citamate logs keep the page snapshot of a failed step (opt-in on read, size-capped)', () => {

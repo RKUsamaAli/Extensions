@@ -9,7 +9,7 @@ import { scoreBand } from "../proxyScore.js";
 function miniRing(sc) {
   const v = sc && sc.value != null ? sc.value : null;
   const band = scoreBand(v);
-  const r = el("span", { class: "ring mini " + ({ good: "ok", fair: "warn", poor: "bad" }[band] || "none"), title: v == null ? "Not checked" : `Score ${v}/100` }, el("b", null, v == null ? "–" : String(v)));
+  const r = el("span", { class: "ring mini " + ({ good: "ok", fair: "warn", poor: "bad" }[band] || "none") + (sc && sc.stale ? " stale" : ""), title: v == null ? "Not checked" : sc.stale ? `Score ${v}/100 · not checked recently` : `Score ${v}/100` }, el("b", null, v == null ? "–" : String(v)));
   r.style.setProperty("--p", v || 0);
   return r;
 }

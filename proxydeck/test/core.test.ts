@@ -124,6 +124,33 @@ describe("scoreOf", () => {
     expect(scoreOf([fail, ok(200)]).value).toBe(65);
     expect(scoreOf([fail]).value).toBe(0);
   });
+  const H = 3_600_000;
+  const at = (t: number, okk: boolean, ip?: string) => ({ t, ok: okk, ms: okk ? 300 : undefined, ip, source: "test" as const });
+  it("scores only the current exit IP: the old IP's failures and the change-over don't count", () => {
+    const rot = [
+      ...Array.from({ length: 10 }, (_, i) => at(i * H, i % 2 === 0, i % 2 === 0 ? "old" : undefined)),
+      at(11 * H, false),
+      at(12 * H, true, "new"),
+      at(13 * H, true, "new"),
+    ];
+    const s = scoreOf(rot, 13 * H);
+    expect(s.value).toBe(100);
+    expect(s.lastIp).toBe("new");
+    expect(s.ipSince).toBe(12 * H);
+    expect(s.samples).toBe(2);
+    expect(s.week).toEqual({ ok: 7, total: 13 });
+  });
+  it("looks at the 24 h before the latest check, newer checks counting more", () => {
+    expect(scoreOf([at(0, false), at(1, true, "a"), at(30 * H, true, "a")], 30 * H).value).toBe(100);
+    const w = scoreOf([at(0, false), at(1, true, "a"), at(12 * H, false), at(12 * H + 1, true, "a")], 12 * H + 1);
+    expect(w.reliability).toBeGreaterThan(0.5);
+    expect(w.reliability).toBeLessThan(1);
+  });
+  it("is stale when the latest check is over 24 h old", () => {
+    expect(scoreOf([at(0, true, "a")], 23 * H).stale).toBe(false);
+    expect(scoreOf([at(0, true, "a")], 25 * H).stale).toBe(true);
+    expect(scoreOf([at(0, true, "a")], 8 * 24 * H).week).toEqual({ ok: 0, total: 0 });
+  });
 });
 
 describe("test PAC", () => {
@@ -161,4 +188,15 @@ describe("displayName", () => {
     expect(displayName(p("p.webshare.io", "fcuzfskd-ES-26"))).toBe("fcuzfskd-ES-26");
   });
   it("falls back to host:port", () => expect(displayName(p("", ""))).toBe("p.webshare.io:80"));
+});
+
+import { reputationLabel } from "../src/core/reputation";
+
+describe("reputationLabel", () => {
+  it("is empty without a record", () => expect(reputationLabel(null)).toBeNull());
+  it("marks known proxies and high risk as bad, datacenter as a warning", () => {
+    expect(reputationLabel({ risk: 66, flags: ["proxy", "hosting"], type: "Hosting", provider: null, checkedAt: 1 })).toMatchObject({ text: "Risk 66 · Known proxy · Datacenter", tone: "bad" });
+    expect(reputationLabel({ risk: 20, flags: ["hosting"], type: "Hosting", provider: null, checkedAt: 1 })?.tone).toBe("warn");
+    expect(reputationLabel({ risk: 3, flags: [], type: "Residential", provider: "ISP", checkedAt: 1 })).toMatchObject({ text: "Risk 3 · Residential", tone: "ok" });
+  });
 });

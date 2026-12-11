@@ -42,7 +42,7 @@ function normalizeProxy(raw) {
     return { value: v, fields };
 }
 
-function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProxy }) {
+function createProxies({ db, clock, cipher, users, ipReputation = null, checkProxy = defaultCheckProxy }) {
     const sel = 'SELECT x.*, u.username AS owner_name, cb.username AS created_by_name FROM proxies x JOIN users u ON u.id = x.owner_id LEFT JOIN users cb ON cb.id = x.created_by';
 
     function shape(r) {
@@ -210,7 +210,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
      * One page of proxies for the panel, scored, filtered and sorted on the server, plus a
      * summary over ALL proxies in scope (not only the page).
      *   q       search in name, host, username, country, city, owner, exit IP
-     *   filter  good | fair | poor | none | failing
+     *   filter  good | fair | poor | none | failing | stale
      *   sort    score (default) | speed | recent | name
      * -> { items: [proxy + { score, recent }], total, offset, nextOffset, summary }
      */
@@ -220,10 +220,12 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
         const s = scopeSql(scope, 'x');
         const c = createdSql(scope, 'x');
         const rows = db.prepare(`${sel} WHERE ${s.where}${c.where} ORDER BY x.name COLLATE NOCASE, x.host, x.id`).all(...s.params, ...c.params);
-        const checks = stats(scope, { perProxy: SCORE_WINDOW });
+        // Score from every kept check (it looks at the current exit IP only); bars show the latest 20.
+        const checks = stats(scope);
+        const now = clock.now();
         const all = rows.map((r) => {
-            const recent = (checks[r.id] && checks[r.id].results) || [];
-            return { r, recent, sc: scoreOf(recent) };
+            const results = (checks[r.id] && checks[r.id].results) || [];
+            return { r, recent: results.slice(-SCORE_WINDOW), sc: scoreOf(results, now) };
         });
 
         const checked = all.filter((x) => x.sc.samples);
@@ -239,6 +241,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
             neverChecked: all.length - checked.length,
             ...bands,
             failing: checked.filter((x) => x.sc.lastOk === false).length,
+            stale: checked.filter((x) => x.sc.stale).length,
             successRatio: sampleSum ? okSum / sampleSum : null,
             medianMs: speeds.length ? speeds[Math.floor(speeds.length / 2)] : null,
             lastChecked: checked.reduce((m, x) => Math.max(m, x.sc.lastChecked || 0), 0) || null
@@ -251,6 +254,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
             if (filter === 'disabled') return !r.enabled;
             if (filter === 'enabled') return !!r.enabled;
             if (filter === 'failing') return sc.lastOk === false;
+            if (filter === 'stale') return sc.stale;
             return scoreBand(sc.value) === filter;
         });
         const byName = (a, b) => String(a.r.name).localeCompare(String(b.r.name), undefined, { numeric: true, sensitivity: 'base' }) || (a.r.id < b.r.id ? -1 : 1);
@@ -265,14 +269,25 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
         // "Select all N" in the panel: every matching id, no rows.
         if (idsOnly) return { ids: list.map((x) => x.r.id), total: list.length };
         const slice = list.slice(start, start + n);
+        const rep = ipReputation ? ipReputation.forIps(slice.map((x) => x.sc.lastIp)) : {};
         return {
             // `recent` feeds the small bars only: time, result, speed (full rows: GET /checks?proxyId=).
-            items: slice.map(({ r, recent, sc }) => ({ ...shape(r), score: sc, recent: recent.map((c) => (c.ms === undefined ? { t: c.t, ok: c.ok } : { t: c.t, ok: c.ok, ms: c.ms })) })),
+            items: slice.map(({ r, recent, sc }) => ({ ...shape(r), score: sc, ...(rep[sc.lastIp] ? { reputation: rep[sc.lastIp] } : {}), recent: recent.map((c) => (c.ms === undefined ? { t: c.t, ok: c.ok } : { t: c.t, ok: c.ok, ms: c.ms })) })),
             total: list.length,
             offset: start,
             nextOffset: start + slice.length < list.length ? start + slice.length : null,
             summary
         };
+    }
+
+    /** IP reputation (when switched on) of each proxy's latest exit IP in a stats() result: { ip: record }. */
+    function ipInfoFor(statsById) {
+        if (!ipReputation) return {};
+        const ips = Object.values(statsById).map((x) => {
+            const ok = x.results.filter((c) => c.ok && c.ip);
+            return ok.length ? ok[ok.length - 1].ip : null;
+        });
+        return ipReputation.forIps(ips);
     }
 
     /** Rows the actor may change, by id (others are skipped, like unknown ids). */
@@ -382,7 +397,7 @@ function createProxies({ db, clock, cipher, users, checkProxy = defaultCheckProx
         return db.prepare('DELETE FROM rs_logs WHERE owner_id = ?').run(actor.id).changes;
     }
 
-    return { list, page, get, create, bulkCreate, update, remove, count, addChecks, stats, bulkAction, serverCheck, addLogs, listLogs, clearLogs };
+    return { list, page, get, create, bulkCreate, update, remove, count, addChecks, stats, ipInfoFor, bulkAction, serverCheck, addLogs, listLogs, clearLogs };
 }
 
 module.exports = { createProxies, normalizeProxy, SCHEMES };

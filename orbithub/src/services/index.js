@@ -11,6 +11,7 @@ const { createUsers } = require('./users');
 const { createAuth } = require('./auth');
 const { createProfiles } = require('./profiles');
 const { createProxies } = require('./proxies');
+const { createIpReputation } = require('./ipReputation');
 const { createActivity } = require('./activity');
 const { createConfigStore } = require('./config');
 const { createAvailability } = require('./availability');
@@ -21,7 +22,7 @@ const { setEnabledExts } = require('../lib/util');
 
 const systemClock = { now: () => Date.now() };
 
-function createServices({ db, config, clock = systemClock, checkProxy, webshareFetch }) {
+function createServices({ db, config, clock = systemClock, checkProxy, webshareFetch, ipReputationFetch }) {
     setEnabledExts(config.enabledExts);
     const cipher = cipherFor(config);
     const jwt = createJwt({ secret: config.appSecret, audience: config.publicUrl });
@@ -30,7 +31,8 @@ function createServices({ db, config, clock = systemClock, checkProxy, webshareF
     const users = createUsers({ db, clock, audit });
     const auth = createAuth({ db, clock, config, jwt, users, settings, audit });
     const profiles = createProfiles({ db, clock, cipher, users });
-    const proxies = createProxies({ db, clock, cipher, users, ...(checkProxy ? { checkProxy } : {}) });
+    const ipReputation = createIpReputation({ db, clock, settings, config, ...(ipReputationFetch ? { fetchImpl: ipReputationFetch } : {}) });
+    const proxies = createProxies({ db, clock, cipher, users, ipReputation, ...(checkProxy ? { checkProxy } : {}) });
     // CitaMate results move entries along (pending -> in progress -> booked).
     const availability = createAvailability({ db, clock });
     const activity = createActivity({ db, clock, onLog: profiles.noteActivity, onSighting: availability.noteSighting });
@@ -55,6 +57,7 @@ function createServices({ db, config, clock = systemClock, checkProxy, webshareF
             out.auth_sessions = db.prepare('DELETE FROM auth_sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)').run(weekAgo, weekAgo).changes;
         })();
         auth.sweep();
+        out.ip_reputation = ipReputation.sweep();
         return out;
     }
 
@@ -89,7 +92,7 @@ function createServices({ db, config, clock = systemClock, checkProxy, webshareF
         return out;
     }
 
-    return { db, config, clock, cipher, jwt, audit, settings, users, auth, profiles, proxies, activity, availability, configStore, devices, webshare, maintenance, expiringSoon, dashboard };
+    return { db, config, clock, cipher, jwt, audit, settings, users, auth, profiles, proxies, ipReputation, activity, availability, configStore, devices, webshare, maintenance, expiringSoon, dashboard };
 }
 
 module.exports = { createServices, systemClock };

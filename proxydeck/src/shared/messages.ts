@@ -23,7 +23,7 @@ export interface MenuState {
   softError: boolean;
   exitIp: string | null;
   /** The selected proxy first, then best score first. lastUsed: ms timestamp or null. */
-  items: { id: string; name: string; score: number | null; lastUsed: number | null; owner?: string }[];
+  items: { id: string; name: string; score: number | null; stale?: boolean; lastUsed: number | null; owner?: string }[];
   pos: FabPos;
 }
 
@@ -81,6 +81,8 @@ export type Reply =
       settings: Settings;
       /** Score out of 100 per proxy id; null = not checked yet. */
       scores: Record<string, number | null>;
+      /** Ids whose latest check is over 24 h old: their score is shown greyed out. */
+      stale?: string[];
       /** When each proxy was last selected or turned on (ms), by id. */
       lastUsed: Record<string, number>;
       /** Sign-in state; when signedIn is false, profiles is empty. */

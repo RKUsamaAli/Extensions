@@ -531,9 +531,11 @@ async function assertNotTesting(type: string): Promise<void> {
   if (testRun?.running) throw new Error("Proxy test in progress. Wait for it or cancel it first.");
 }
 
-async function scores(): Promise<Record<string, number | null>> {
+async function scoreInfo(): Promise<{ scores: Record<string, number | null>; stale: string[] }> {
   const { profiles, stats } = await getSession();
-  return Object.fromEntries(profiles.map((p) => [p.id, scoreOf(stats[p.id]?.results ?? []).value]));
+  const now = Date.now();
+  const all = profiles.map((p) => [p.id, scoreOf(stats[p.id]?.results ?? [], now)] as const);
+  return { scores: Object.fromEntries(all.map(([id, s]) => [id, s.value])), stale: all.filter(([, s]) => s.stale).map(([id]) => id) };
 }
 
 /** Messages that work while signed out. */
@@ -616,7 +618,7 @@ async function handle(msg: Message): Promise<Reply> {
     state: await runtimeState(),
     profiles: auth.signedIn ? await cachedProfiles() : [],
     settings,
-    scores: auth.signedIn ? await scores() : {},
+    ...(auth.signedIn ? await scoreInfo() : { scores: {}, stale: [] }),
     lastUsed: (await getLocal()).lastUsed,
     check,
     support: await supportReply(),
@@ -669,7 +671,7 @@ async function handlePage(msg: PageMessage): Promise<MenuReply> {
   const me = (await getSession()).auth?.user?.id;
   const profiles = signedIn ? await cachedProfiles() : [];
   const state = await runtimeState();
-  const scoreMap = signedIn ? await scores() : {};
+  const { scores: scoreMap, stale } = signedIn ? await scoreInfo() : { scores: {}, stale: [] as string[] };
   return {
     ok: true,
     menu: {
@@ -683,6 +685,7 @@ async function handlePage(msg: PageMessage): Promise<MenuReply> {
         id: p.id,
         name: displayName(p),
         score: scoreMap[p.id] ?? null,
+        ...(stale.includes(p.id) ? { stale: true } : {}),
         lastUsed: lastUsed[p.id] ?? null,
         ...(ownerLabel(p, me) ? { owner: ownerLabel(p, me) } : {}),
       })),

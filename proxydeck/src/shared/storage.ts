@@ -1,3 +1,4 @@
+import type { IpReputation } from "../core/reputation";
 import type { CheckResult, LogEntry, ProxyProfile, ProxyStats, RuntimeState } from "../core/types";
 import { newClientId, type ServerCheck } from "../core/hubdata";
 import { displayName } from "../core/profile";
@@ -61,6 +62,8 @@ interface SessionData {
   profiles: ProxyProfile[];
   /** Check history per proxy id, used for the score. */
   stats: Record<string, ProxyStats>;
+  /** Exit IP reputation by IP, from the server (only when an admin switched it on). */
+  ipInfo: Record<string, IpReputation>;
   logs: LogEntry[];
   /** When profiles/stats/logs were last loaded from the server. */
   loadedAt: number | null;
@@ -111,6 +114,7 @@ const SESSION_DEFAULTS: SessionData = {
   authError: null,
   profiles: [],
   stats: {},
+  ipInfo: {},
   logs: [],
   loadedAt: null,
   pendingChecks: [],
@@ -181,6 +185,7 @@ export async function clearServerData(): Promise<void> {
     auth: null,
     profiles: [],
     stats: {},
+    ipInfo: {},
     logs: [],
     loadedAt: null,
     pendingChecks: [],

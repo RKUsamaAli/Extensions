@@ -1,6 +1,7 @@
 import { formatAgo, formatDuration } from "../core/format";
 import { displayName, ownerLabel } from "../core/profile";
 import { scoreBand, scoreOf, type Score } from "../core/score";
+import { reputationLabel, type IpReputation } from "../core/reputation";
 import type { LogEntry, ProxyProfile, ProxyStats } from "../core/types";
 import { send, type AuthInfo, type Message, type Reply } from "../shared/messages";
 import { renderAccount, renderSignIn } from "../shared/signin";
@@ -112,13 +113,17 @@ function showPageError(text: string): void {
   $("pageError").scrollIntoView({ block: "nearest" });
 }
 
+let ipInfo: Record<string, IpReputation> = {};
+
 async function loadStats(): Promise<void> {
   // Scores come from the server; the worker caches them in session storage.
-  const data = (await chrome.storage.session.get("stats")) as { stats?: Record<string, ProxyStats> };
+  const data = (await chrome.storage.session.get(["stats", "ipInfo"])) as { stats?: Record<string, ProxyStats>; ipInfo?: Record<string, IpReputation> };
   stats = data.stats ?? {};
+  ipInfo = data.ipInfo ?? {};
 }
 
-const scoreFor = (id: string): Score => scoreOf(stats[id]?.results ?? []);
+const scoreFor = (id: string): Score => scoreOf(stats[id]?.results ?? [], Date.now());
+const pctOf = (ok: number, total: number): string => `${Math.round((ok / total) * 100)}% (${ok}/${total})`;
 
 // ---------- proxy list ----------
 
@@ -158,11 +163,12 @@ function renderList(): void {
 }
 
 function scoreBadge(s: Score): HTMLElement {
-  const b = el("span", `score ${scoreBand(s.value)}`, s.value === null ? "–" : String(s.value));
+  const b = el("span", `score ${scoreBand(s.value)}${s.stale ? " stale" : ""}`, s.value === null ? "–" : String(s.value));
   b.title =
     s.value === null
       ? "Not tested yet"
-      : `Score ${s.value}/100 · works ${Math.round((s.reliability ?? 0) * 100)}% of ${s.samples} checks · median ${formatDuration(s.medianMs)}`;
+      : `Score now ${s.value}/100 for exit IP ${s.lastIp ?? "?"} · works ${Math.round((s.reliability ?? 0) * 100)}% of ${s.samples} checks in the last 24 h · median ${formatDuration(s.medianMs)}` +
+        (s.stale ? " · not checked recently, press Test" : "");
   return b;
 }
 
@@ -200,10 +206,13 @@ function row(p: ProxyProfile): HTMLLIElement {
     const parts = [
       s.medianMs !== null ? formatDuration(s.medianMs) : "no answer",
       `${Math.round((s.reliability ?? 0) * 100)}% ok`,
+      s.week.total ? `7 days ${Math.round((s.week.ok / s.week.total) * 100)}%` : "",
       s.lastIp ? `IP ${s.lastIp}` : "",
-      formatAgo(s.lastChecked),
+      reputationLabel(s.lastIp ? ipInfo[s.lastIp] : null)?.text ?? "",
+      `now ${s.lastOk ? (s.lastMs !== null ? formatDuration(s.lastMs) : "OK") : "failed"} (${formatAgo(s.lastChecked)})`,
     ].filter(Boolean);
     meta.textContent = parts.join(" · ");
+    if (s.stale) meta.append(el("span", "stale-note", " · Not checked recently — press Test"));
     if (s.lastOk === false) {
       const last = stats[p.id]?.results.at(-1);
       meta.append(el("span", "error", ` · last check failed${last?.error ? `: ${last.error}` : ""}`));
@@ -301,12 +310,16 @@ function renderSummary(p: ProxyProfile | undefined): void {
   if (!p) return;
   const s = scoreFor(p.id);
   const results = stats[p.id]?.results ?? [];
+  const rep = reputationLabel(s.lastIp ? ipInfo[s.lastIp] : null);
   const tested = results.filter((r) => r.source === "test").length;
   const items: [string, string][] = [
-    ["Score", s.value === null ? "Not tested" : `${s.value}/100`],
-    ["Works", s.reliability === null ? "–" : `${Math.round(s.reliability * 100)}% of last ${s.samples}`],
+    ["Now (latest check)", s.lastChecked === null ? "Not tested" : `${s.lastOk ? (s.lastMs !== null ? `Working · ${formatDuration(s.lastMs)}` : "Working") : "Failed"} · ${formatAgo(s.lastChecked)}`],
+    ["Score now", s.value === null ? "Not tested" : `${s.value}/100${s.stale ? " (not checked recently)" : ""}`],
+    ["This IP, last 24 h", s.reliability === null ? "–" : pctOf(s.okCount, s.samples)],
+    ["Reliability (7 days)", s.week.total ? pctOf(s.week.ok, s.week.total) : "–"],
     ["Median time", formatDuration(s.medianMs)],
-    ["Last IP", s.lastIp ?? "–"],
+    ["Exit IP", s.lastIp ? `${s.lastIp}${s.ipSince ? ` · since ${formatAgo(s.ipSince)}` : ""}` : "–"],
+    ...(rep ? ([["IP reputation", rep.text]] as [string, string][]) : []),
     ["Last check", formatAgo(s.lastChecked)],
     ["Checks kept", `${results.length} (${tested} tests, ${results.length - tested} while browsing)`],
   ];

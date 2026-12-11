@@ -20,7 +20,7 @@ const panel = (title, link, ...kids) =>
 function proxyRow(p) {
   const v = p.score ? p.score.value : null;
   const band = scoreBand(v);
-  const ring = el("span", { class: "ring mini " + BAND_TONE[band] }, el("b", null, v === null ? "–" : String(v)));
+  const ring = el("span", { class: "ring mini " + BAND_TONE[band] + (p.score && p.score.stale ? " stale" : ""), title: p.score && p.score.stale ? "Not checked recently" : "" }, el("b", null, v === null ? "–" : String(v)));
   ring.style.setProperty("--p", v || 0);
   const server = `${p.host}:${p.port}`;
   const title = !p.name || p.name === server ? p.usernameTemplate || server : p.name;

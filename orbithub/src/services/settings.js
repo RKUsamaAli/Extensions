@@ -6,6 +6,7 @@
  *   enabled           kill switch per extension
  *   logRetentionDays  logs, sightings and checks older than this are deleted
  *   proxyBypass       sites ProxyDeck never sends through the proxy ("example.com" = it and its subdomains)
+ *   ipReputation      look up proxy exit IPs at proxycheck.io (risk score, proxy / VPN / hosting flags)
  */
 const { EXTS, isExt } = require('../lib/util');
 const { E } = require('../lib/errors');
@@ -15,7 +16,8 @@ const DEFAULTS = Object.freeze({
     minVersion: { citamate: '0.0.0', proxydeck: '0.0.0' },
     enabled: { citamate: true, proxydeck: true },
     logRetentionDays: 90,
-    proxyBypass: []
+    proxyBypass: [],
+    ipReputation: false
 });
 
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9-]{1,63}\.)+[a-z0-9-]{2,63}$/;
@@ -51,6 +53,7 @@ function createSettings({ db, clock }) {
         const fields = {};
         const next = {};
         if ('allowSignup' in patch) next.allowSignup = !!patch.allowSignup;
+        if ('ipReputation' in patch) next.ipReputation = !!patch.ipReputation;
         if ('logRetentionDays' in patch) {
             const n = Number(patch.logRetentionDays);
             if (!Number.isInteger(n) || n < 1 || n > 3650) fields.logRetentionDays = 'Enter a number of days (1–3650).';

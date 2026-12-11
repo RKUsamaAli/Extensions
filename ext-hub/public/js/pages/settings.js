@@ -30,11 +30,17 @@ export default async function settingsPage() {
     el("h2", null, "Sites that skip the proxy"),
     el("p", { class: "hint" }, "One site per line. These load directly, not through the proxy: use it for sites that keep failing through the proxy or don't need it (it also saves bandwidth). \"example.com\" includes its subdomains. The browser's own update and safe-browsing services always skip the proxy. Extensions pick up changes within 5 minutes."),
     bypass) : null;
+  const ipRep = el("input", { type: "checkbox", name: "ipReputation", checked: !!v.ipReputation, testid: "settings-ipReputation" });
+  const repCard = bypassCard ? el("div", { class: "card" },
+    el("h2", null, "Exit IP reputation"),
+    el("label", { class: "check" }, ipRep, "Check proxy exit IPs at proxycheck.io"),
+    el("p", { class: "hint" }, "Shows a risk score (0–100) and flags (known proxy, VPN, datacenter, Tor, compromised) next to each proxy's exit IP, so you can see when a site may block or challenge it. Each exit IP is sent to proxycheck.io once a day at most. Without a key it allows 100 lookups a day; for more, put a free key in PROXYCHECK_KEY on the server.")) : null;
   const form = el(
     "form",
     { novalidate: true, testid: "settings-form" },
     err,
     bypassCard,
+    repCard,
     el(
       "div",
       { class: "card" },
@@ -57,7 +63,7 @@ export default async function settingsPage() {
         logRetentionDays: Math.max(1, Number(retention.value) || 90),
         minVersion: Object.fromEntries(perExt.map((p) => [p.x.id, p.minVersion.value.trim() || null])),
         enabled: Object.fromEntries(perExt.map((p) => [p.x.id, p.enabled.checked])),
-        ...(bypassCard ? { proxyBypass: bypass.value.split(/[\s,]+/).filter(Boolean) } : {}),
+        ...(bypassCard ? { proxyBypass: bypass.value.split(/[\s,]+/).filter(Boolean), ipReputation: ipRep.checked } : {}),
       };
       const saved = await put("/admin/settings", values);
       if (bypassCard) bypass.value = (saved.values.proxyBypass || []).join("\n");

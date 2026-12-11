@@ -1,7 +1,7 @@
 // RelaySwitch proxies.
 import { get, post, put, del, qs } from "../api.js";
 import { el, table, scrollTable, skeletonTiles, drawer, confirmDialog, toast, toastError, field, input, select, formValues, fmtTime, badge, ago } from "../ui.js";
-import { scoreOf, scoreBand, SCORE_WINDOW } from "../proxyScore.js";
+import { scoreOf, scoreBand, SCORE_WINDOW, reputationLabel } from "../proxyScore.js";
 import { ownerParam, ownerSelect, pageHead, showOwner, ownerField, ownerCell, defaultOwnerId, isAdmin } from "../state.js";
 import { parseProxyList } from "../proxyParse.js";
 
@@ -112,13 +112,26 @@ function openBulk(onDone) {
   });
 }
 
+/** IP reputation (proxycheck.io, if switched on in Settings) as a small badge. */
+function repBadge(rep) {
+  const r = reputationLabel(rep);
+  if (!r) return null;
+  // Short in the list (the risk, or the first flag); everything in the tooltip.
+  const b = badge(r.text.split(" · ")[0], r.tone);
+  b.title = r.title;
+  b.dataset.testid = "rep-badge";
+  return el("div", null, b);
+}
+
 const BAND = { good: ["Good", "ok"], fair: ["Fair", "warn"], poor: ["Poor", "bad"], none: ["Not checked", ""] };
 const pct = (x) => Math.round(x * 100) + "%";
 
 function scoreBadge(sc) {
   const band = scoreBand(sc.value);
   if (band === "none") return badge("Not checked");
-  return badge(`${sc.value} · ${BAND[band][0]}`, BAND[band][1]);
+  // Over 24 h old: greyed out, the number may no longer be true.
+  if (sc.stale) return el("span", { class: "stale", title: `Not checked recently (last check ${ago(sc.lastChecked)}). Use Check.` }, badge(`${sc.value} · old`));
+  return el("span", { title: `Score now, for exit IP ${sc.lastIp || "?"} (checked ${ago(sc.lastChecked)})` }, badge(`${sc.value} · ${BAND[band][0]}`, BAND[band][1]));
 }
 
 /** Bars for the recent checks: height = speed, colour = result (newest on the right). */
@@ -134,8 +147,9 @@ function sparkline(results) {
   return bars;
 }
 
-function openHistory(p, results) {
-  const sc = scoreOf(results);
+function openHistory(p, results, ipInfo = {}) {
+  const sc = scoreOf(results, Date.now());
+  const rep = reputationLabel((sc.lastIp && ipInfo[sc.lastIp]) || p.reputation);
   const rows = results.slice().reverse();
   const stat = (label, value, testid) => el("div", { class: "stat-mini", testid }, el("span", { class: "hint" }, label), el("b", null, value));
   drawer({
@@ -149,13 +163,17 @@ function openHistory(p, results) {
       el(
         "div",
         { class: "stat-row" },
-        stat("Score", sc.value === null ? "—" : `${sc.value} / 100`, "history-score"),
-        stat(`Success (last ${sc.samples})`, sc.samples ? `${sc.okCount}/${sc.samples} · ${pct(sc.reliability)}` : "—", "history-success"),
+        stat("Now (latest check)", !sc.lastChecked ? "—" : (sc.lastOk ? (sc.lastMs !== null ? `Working · ${sc.lastMs} ms` : "Working") : "Failed") + ` · ${ago(sc.lastChecked)}`, "history-now"),
+        stat(sc.stale ? "Score (not checked recently)" : "Score now", sc.value === null ? "—" : `${sc.value} / 100`, "history-score"),
+        stat("Checked", sc.lastChecked ? ago(sc.lastChecked) : "—", "history-checked"),
+        stat("This IP, last 24 h", sc.samples ? `${sc.okCount}/${sc.samples} · ${pct(sc.reliability)}` : "—", "history-success"),
+        stat("Reliability (7 days)", sc.week.total ? `${pct(sc.week.ok / sc.week.total)} · ${sc.week.ok}/${sc.week.total}` : "—", "history-week"),
         stat("Median speed", sc.medianMs === null ? "—" : sc.medianMs + " ms", "history-speed"),
-        stat("Exit IP", sc.lastIp || "—", "history-ip"),
+        stat("Exit IP", sc.lastIp ? sc.lastIp + (sc.ipSince ? ` · since ${ago(sc.ipSince)}` : "") : "—", "history-ip"),
+        rep ? stat("IP reputation", rep.text, "history-reputation") : null,
       ),
       results.length ? sparkline(results) : null,
-      el("p", { class: "hint" }, `Score: ${SCORE_WINDOW} latest checks — 70 points for how often it works, 30 for speed (0.3 s or faster = full, 3 s or slower = none), minus 15 if the latest check failed. The server keeps the last 50 checks.`),
+      el("p", { class: "hint" }, "Score now: only checks of the current exit IP from the 24 h before the latest check (older IPs of a rotating proxy don't count; a check 6 h older counts half). 70 points for how often it works, 30 for speed (0.3 s or faster = full, 3 s or slower = none), minus 15 if the latest check failed. Greyed out when the latest check is over 24 h old. Reliability (7 days) counts every check of every IP. The server keeps the last 50 checks."),
       table(
         [
           { label: "Time", render: (r) => fmtTime(r.t) },
@@ -179,6 +197,7 @@ const FILTERS = [
   ["fair", "Fair (50–79)"],
   ["poor", "Poor (<50)"],
   ["failing", "Latest check failed"],
+  ["stale", "Not checked in 24 h"],
   ["none", "Not checked"],
   ["enabled", "On (sent to RelaySwitch)"],
   ["disabled", "Off (hidden from RelaySwitch)"],
@@ -207,7 +226,7 @@ export default async function proxiesPage() {
     summary.textContent = "";
     summary.append(
       tile(String(m.total), "Proxies", m.disabled ? `${m.disabled} switched off` : "all switched on", "sum-total", ""),
-      tile(String(m.checked), "Checked", m.neverChecked ? `${m.neverChecked} not checked yet` : "all checked", "sum-checked"),
+      tile(String(m.checked), "Checked", [m.neverChecked ? `${m.neverChecked} not checked yet` : "", m.stale ? `${m.stale} not in 24 h` : ""].filter(Boolean).join(" · ") || "all checked recently", "sum-checked"),
       tile(String(m.good), "Healthy", "score 80 or more", "sum-good", m.good ? "good" : ""),
       tile(String(m.failing), "Failing", "latest check failed", "sum-failing", m.failing ? "bad" : ""),
       tile(m.successRatio === null ? "—" : pct(m.successRatio), "Success rate", m.lastChecked ? "last check " + ago(m.lastChecked) : "no checks yet", "sum-success"),
@@ -273,7 +292,7 @@ export default async function proxiesPage() {
   async function showHistory(r) {
     try {
       const c = await get("/relayswitch/checks" + qs({ owner: ownerParam(), proxyId: r.id }));
-      openHistory(r, (c.stats && c.stats[r.id] && c.stats[r.id].results) || []);
+      openHistory(r, (c.stats && c.stats[r.id] && c.stats[r.id].results) || [], c.ipInfo || {});
     } catch (e) { toastError(e); }
   }
 
@@ -322,13 +341,13 @@ export default async function proxiesPage() {
       {
         label: "Last check",
         class: "nowrap",
-        render: ({ score: sc }) => {
+        render: ({ score: sc, reputation }) => {
           if (!sc.samples) return badge("Not checked");
           // Two lines at most: status + age, then the error (failed) or the exit IP (working).
           const second = !sc.lastOk && sc.lastError
             ? el("div", { class: "hint ellipsis", title: sc.lastError }, sc.lastError)
             : sc.lastIp ? el("div", { class: "mono hint", title: "Exit IP of the last working check" }, sc.lastIp) : null;
-          return el("span", null, sc.lastOk ? badge("OK", "ok") : badge("Failed", "bad"), " ", el("span", { class: "hint", title: fmtTime(sc.lastChecked) }, ago(sc.lastChecked)), second);
+          return el("span", null, sc.lastOk ? badge(sc.lastMs !== null ? `OK · ${sc.lastMs} ms` : "OK", "ok") : badge("Failed", "bad"), " ", el("span", { class: "hint", title: fmtTime(sc.lastChecked) }, ago(sc.lastChecked)), second, repBadge(reputation), sc.stale ? el("div", { class: "hint", testid: "row-stale" }, "Not checked recently") : null);
         },
       },
     ];

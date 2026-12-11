@@ -486,3 +486,6 @@ body.public { min-height: 100vh; }
 /* These second lines are sentences: let them wrap (the generic rule keeps ids on one line). */
 td .pair .hint, td .status-block .hint { white-space: normal; }
 .office-chips .jv-chip { white-space: normal; }
+
+/* Score older than 24 h: greyed out. */
+.stale { opacity: 0.55; filter: grayscale(1); }

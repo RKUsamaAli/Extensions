@@ -1,6 +1,7 @@
 // Everything the worker does with the ext-hub server: sign-in, loading the
 // user's proxies/scores/logs into session storage, saving changes, sending
 // logs and checks in batches, and the one-time upload of old local data.
+import type { IpReputation } from "../core/reputation";
 import {
   chunk,
   checksToStats,
@@ -142,7 +143,7 @@ export function loadAll(force = false): Promise<void> {
       await flush().catch(() => {});
       const [proxies, checks, logs] = await Promise.all([
         hub.get<{ items: ServerProxy[] }>("/relayswitch/proxies"),
-        hub.get<{ stats: Record<string, { results: CheckResult[] }> }>("/relayswitch/checks"),
+        hub.get<{ stats: Record<string, { results: CheckResult[] }>; ipInfo?: Record<string, IpReputation> }>("/relayswitch/checks"),
         hub.get<{ items: LogEntry[] }>(`/relayswitch/logs?limit=${LOG_LIMIT}`),
       ]);
       const list = (proxies.items ?? []).map(toProfile);
@@ -156,6 +157,7 @@ export function loadAll(force = false): Promise<void> {
         await setSession({
           profiles: list,
           stats: checksToStats(checks.stats),
+          ipInfo: checks.ipInfo && typeof checks.ipInfo === "object" ? checks.ipInfo : {},
           // Keep entries recorded locally that are still on their way.
           logs: [...(logs.items ?? []), ...s.pendingLogs].slice(-LOG_LIMIT),
           loadedAt: Date.now(),

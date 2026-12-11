@@ -29,7 +29,7 @@ export interface MenuState {
   /** status "error" that clears itself (IP check / one site failed): shown amber, not red. */
   softError: boolean;
   exitIp: string | null;
-  items: { id: string; name: string; score: number | null }[];
+  items: { id: string; name: string; score: number | null; stale?: boolean }[];
   pos: FabPos;
 }
 
@@ -87,6 +87,8 @@ export type Reply =
       settings: Settings;
       /** Score out of 100 per proxy id; null = not checked yet. */
       scores: Record<string, number | null>;
+      /** Ids whose latest check is over 24 h old: their score is shown greyed out. */
+      stale?: string[];
       /** Sign-in state; when signedIn is false, profiles is empty. */
       auth: AuthInfo;
       /** Data saved by RelaySwitch 0.1.x in this browser (to move to the web panel); null = none. */

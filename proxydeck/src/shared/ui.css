@@ -93,6 +93,8 @@ label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px
 .score.good { background: var(--ok-soft); color: var(--ok); }
 .score.fair { background: var(--warn-soft); color: var(--warn); }
 .score.poor { background: var(--bad-soft); color: var(--bad); }
+/* Latest check over 24 h old: greyed out, the number may no longer be true. */
+.score.stale { opacity: 0.55; filter: grayscale(1); }
 
 /* Sign-in form and account line (popup and options). */
 .signin { display: grid; gap: 12px; }

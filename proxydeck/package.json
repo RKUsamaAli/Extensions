@@ -1,6 +1,6 @@
 {
   "name": "proxydeck",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "private": true,
   "type": "module",
   "description": "ProxyDeck: switch between the proxies in your OrbitHub account.",
