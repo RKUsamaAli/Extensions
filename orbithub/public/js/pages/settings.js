@@ -31,6 +31,24 @@ export default async function settingsPage() {
     el("h2", null, "Sites that skip the proxy"),
     el("p", { class: "hint" }, "One site per line. These load directly, not through the proxy: use it for sites that keep failing through the proxy or don't need it (it also saves bandwidth). \"example.com\" includes its subdomains. The browser's own update and safe-browsing services always skip the proxy. Extensions pick up changes within 5 minutes."),
     bypass) : null;
+  // Which sites use the proxy: everything (minus the list above) or only a list of sites.
+  const modeAll = el("input", { type: "radio", name: "proxyMode", value: "all", checked: v.proxyMode !== "only", testid: "settings-proxyMode-all" });
+  const modeOnly = el("input", { type: "radio", name: "proxyMode", value: "only", checked: v.proxyMode === "only", testid: "settings-proxyMode-only" });
+  const only = el("textarea", { rows: 6, spellcheck: "false", placeholder: "example.com", testid: "settings-proxyOnly" });
+  only.value = (v.proxyOnly || []).join("\n");
+  const onlyBox = el("div", { class: "stack" },
+    el("p", { class: "hint" }, "One site per line. Only these go through the proxy; every other site and app connects directly, which saves proxy bandwidth. \"example.com\" includes its subdomains. Add every domain a site needs (its login, API and captcha domains too), or the site may see two different IPs."),
+    only);
+  const syncMode = () => { onlyBox.hidden = !modeOnly.checked; };
+  modeAll.addEventListener("change", syncMode);
+  modeOnly.addEventListener("change", syncMode);
+  syncMode();
+  const modeCard = bypassCard ? el("div", { class: "card", testid: "settings-mode-card" },
+    el("h2", null, "Which sites use the proxy"),
+    el("label", { class: "check" }, modeAll, "Every site (except the sites that skip the proxy above)"),
+    el("label", { class: "check" }, modeOnly, "Only these sites"),
+    onlyBox,
+    el("p", { class: "hint" }, "ProxyDeck and the iPhone app pick up changes within 5 minutes.")) : null;
   const ipRep = el("input", { type: "checkbox", name: "ipReputation", checked: !!v.ipReputation, testid: "settings-ipReputation" });
   const repCard = bypassCard ? el("div", { class: "card" },
     el("h2", null, "Exit IP reputation"),
@@ -41,6 +59,7 @@ export default async function settingsPage() {
     { novalidate: true, testid: "settings-form" },
     err,
     bypassCard,
+    modeCard,
     repCard,
     el(
       "div",
@@ -64,13 +83,15 @@ export default async function settingsPage() {
         logRetentionDays: Math.max(1, Number(retention.value) || 90),
         minVersion: Object.fromEntries(perExt.map((p) => [p.x.id, p.minVersion.value.trim() || null])),
         enabled: Object.fromEntries(perExt.map((p) => [p.x.id, p.enabled.checked])),
-        ...(bypassCard ? { proxyBypass: bypass.value.split(/[\s,]+/).filter(Boolean), ipReputation: ipRep.checked } : {}),
+        ...(bypassCard ? { proxyBypass: bypass.value.split(/[\s,]+/).filter(Boolean), ipReputation: ipRep.checked, proxyMode: modeOnly.checked ? "only" : "all", proxyOnly: only.value.split(/[\s,]+/).filter(Boolean) } : {}),
       };
       const saved = await put("/admin/settings", values);
       if (bypassCard) bypass.value = (saved.values.proxyBypass || []).join("\n");
+      if (bypassCard) only.value = (saved.values.proxyOnly || []).join("\n");
       toast("Settings saved.", "ok");
     } catch (ex) {
-      showFormError(form, err, ex && ex.body && ex.body.fields && ex.body.fields.proxyBypass ? new Error("Sites that skip the proxy: " + ex.body.fields.proxyBypass) : ex);
+      showFormError(form, err, ex && ex.body && ex.body.fields && ex.body.fields.proxyBypass ? new Error("Sites that skip the proxy: " + ex.body.fields.proxyBypass)
+        : ex && ex.body && ex.body.fields && ex.body.fields.proxyOnly ? new Error("Only these sites: " + ex.body.fields.proxyOnly) : ex);
     }
   }, "Saving…"));
   const wsCard = wsKey ? keyCard({

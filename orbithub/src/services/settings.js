@@ -6,6 +6,9 @@
  *   enabled           kill switch per extension
  *   logRetentionDays  logs, sightings and checks older than this are deleted
  *   proxyBypass       sites ProxyDeck never sends through the proxy ("example.com" = it and its subdomains)
+ *   proxyMode         "all": everything goes through the proxy except proxyBypass;
+ *                     "only": only the sites in proxyOnly go through it, the rest connects directly
+ *   proxyOnly         sites that use the proxy when proxyMode is "only" (same format as proxyBypass)
  *   ipReputation      look up proxy exit IPs at proxycheck.io (risk score, proxy / VPN / hosting flags)
  */
 const { EXTS, isExt } = require('../lib/util');
@@ -17,7 +20,9 @@ const DEFAULTS = Object.freeze({
     enabled: { citamate: true, proxydeck: true },
     logRetentionDays: 90,
     proxyBypass: [],
-    ipReputation: false
+    ipReputation: false,
+    proxyMode: 'all',
+    proxyOnly: []
 });
 
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9-]{1,63}\.)+[a-z0-9-]{2,63}$/;
@@ -59,8 +64,9 @@ function createSettings({ db, clock }) {
             if (!Number.isInteger(n) || n < 1 || n > 3650) fields.logRetentionDays = 'Enter a number of days (1–3650).';
             else next.logRetentionDays = n;
         }
-        if ('proxyBypass' in patch) {
-            const list = Array.isArray(patch.proxyBypass) ? patch.proxyBypass : String(patch.proxyBypass || '').split(/[\s,]+/);
+        for (const key of ['proxyBypass', 'proxyOnly']) {
+            if (!(key in patch)) continue;
+            const list = Array.isArray(patch[key]) ? patch[key] : String(patch[key] || '').split(/[\s,]+/);
             const out = [];
             const bad = [];
             for (const v of list) {
@@ -69,10 +75,18 @@ function createSettings({ db, clock }) {
                 if (!h) bad.push(String(v).slice(0, 60));
                 else if (!out.includes(h)) out.push(h);
             }
-            if (bad.length) fields.proxyBypass = `Not a site name: ${bad.slice(0, 3).join(', ')}`;
-            else if (out.length > 300) fields.proxyBypass = 'At most 300 sites.';
-            else next.proxyBypass = out.sort();
+            if (bad.length) fields[key] = `Not a site name: ${bad.slice(0, 3).join(', ')}`;
+            else if (out.length > 300) fields[key] = 'At most 300 sites.';
+            else next[key] = out.sort();
         }
+        if ('proxyMode' in patch) {
+            if (patch.proxyMode !== 'all' && patch.proxyMode !== 'only') fields.proxyMode = 'Choose "all" or "only".';
+            else next.proxyMode = patch.proxyMode;
+        }
+        // "Only these sites" with no sites would send nothing through the proxy.
+        const mode = next.proxyMode || getAll().proxyMode;
+        const only = next.proxyOnly || getAll().proxyOnly;
+        if (mode === 'only' && !only.length && !fields.proxyOnly) fields.proxyOnly = 'Add at least one site, or send everything through the proxy.';
         for (const key of ['minVersion', 'enabled']) {
             if (!(key in patch)) continue;
             const v = patch[key];

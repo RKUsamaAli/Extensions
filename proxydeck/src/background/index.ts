@@ -39,7 +39,7 @@ import { checkExitIp, LoginRefused } from "./ipcheck";
 import { checkErrorText, deviceOnline, isConnectionError } from "../core/netcheck";
 import { isDirectUrl, recentlyOk, SITE_ERROR_GRACE_MS } from "../core/health";
 import { syncFloatingButton } from "./fab";
-import { applyProxy, clearProxy, controlProblem, directHosts, forgetProxyLogin } from "./proxy";
+import { applyProxy, clearProxy, controlProblem, directHosts, onlyHosts, forgetProxyLogin } from "./proxy";
 import { runBrowserCheck, type CheckStep } from "./diagnose";
 import { detectSupport, safeListen } from "./support";
 
@@ -212,7 +212,7 @@ async function onPageLoaded(details: chrome.webRequest.WebResponseCacheDetails):
   if (s.authFailures !== 0) await setSession({ authFailures: 0 });
   if (details.tabId < 0 || details.fromCache) return;
   const { enabled } = await getLocal();
-  if (!enabled || isDirectUrl(details.url, await directHosts())) return;
+  if (!enabled || isDirectUrl(details.url, await directHosts(), await onlyHosts())) return;
   const now = Date.now();
   if (s.status === "error" && s.softError) {
     await setSession({ lastOkAt: now, status: "connected", statusDetail: s.exitIp ? "" : "Pages are loading" });
@@ -448,12 +448,12 @@ function ensureReady(): Promise<void> {
     if (!before.bootstrapAt || Date.now() - before.bootstrapAt > 5 * 60_000) {
       await bootstrap().catch(() => {});
       const now = await getSession();
-      const changed = JSON.stringify(now.bypass) !== JSON.stringify(before.bypass);
+      const changed = JSON.stringify([now.bypass, now.proxyOnly]) !== JSON.stringify([before.bypass, before.proxyOnly]);
       const on = (await getLocal()).enabled && now.status === "connected";
       const p = changed && on ? await activeProfile() : null;
       if (p) {
         await applyProxy(p);
-        await log({ level: "info", event: "bypass_updated", ...who(p), detail: `${now.bypass.length} sites skip the proxy` });
+        await log({ level: "info", event: "bypass_updated", ...who(p), detail: now.proxyOnly.length ? `only ${now.proxyOnly.length} sites use the proxy` : `${now.bypass.length} sites skip the proxy` });
       }
     }
     const { enabled, activeProfileId } = await getLocal();

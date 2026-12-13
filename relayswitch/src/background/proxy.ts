@@ -4,6 +4,7 @@ import { callApi } from "../shared/api";
 import { apiHost } from "../core/hubdata";
 import { getLocal, getSession } from "../shared/storage";
 import { BROWSER_BYPASS, bypassRules } from "../core/bypass";
+import { buildOnlyPac, pacTarget } from "../core/pac";
 
 type ProxyValue = chrome.proxy.ProxyConfig;
 
@@ -53,9 +54,19 @@ export async function directHosts(): Promise<string[]> {
   return [...(host ? [host] : []), ...BROWSER_BYPASS, ...(bypass ?? [])];
 }
 
+/** Sites that use the proxy in "only these sites" mode; empty = every site. */
+export async function onlyHosts(): Promise<string[]> {
+  return (await getSession()).proxyOnly ?? [];
+}
+
 export async function applyProxy(profile: ProxyProfile): Promise<void> {
   await clearProxySettings();
   await forgetProxyLogin(profile);
+  const only = await onlyHosts();
+  if (only.length) {
+    await setProxySettings({ mode: "pac_script", pacScript: { data: buildOnlyPac(pacTarget(profile), only, await directHosts()), mandatory: false } });
+    return;
+  }
   await setProxySettings({
     mode: "fixed_servers",
     rules: {

@@ -26,6 +26,9 @@ export interface Bootstrap {
   siteConfig: Record<string, unknown>;
   /** Sites the admin sends DIRECT (RelaySwitch only). */
   proxyBypass?: string[];
+  /** "all" or "only"; with "only", proxyOnly lists the sites that use the proxy. */
+  proxyMode?: string;
+  proxyOnly?: string[];
   serverTime: number;
 }
 

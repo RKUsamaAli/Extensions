@@ -44,6 +44,8 @@ interface SessionData {
   softError: boolean;
   /** Sites that skip the proxy, from the server (admin list), and when it was loaded. */
   bypass: string[];
+  /** "Only these sites use the proxy" (admin setting); empty = every site except `bypass`. */
+  proxyOnly: string[];
   bootstrapAt: number | null;
   /** Last time a page loaded through the proxy (proof that it works). */
   lastOkAt: number | null;
@@ -98,6 +100,7 @@ const SESSION_DEFAULTS: SessionData = {
   testRun: null,
   testAuthTries: 0,
   bypass: [],
+  proxyOnly: [],
   bootstrapAt: null,
   proxyUnresponsive: false,
   softError: false,

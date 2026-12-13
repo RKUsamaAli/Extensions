@@ -28,7 +28,8 @@ function dataRoutes(services) {
             catalogVersion: configStore.CATALOG_EXTS.includes(ext) ? configStore.catalogVersion(ext) : null,
             siteConfig: configStore.getSiteConfig(ext).config,
             // Sites ProxyDeck sends DIRECT (they fail through the proxy or don't need it).
-            ...(ext === 'proxydeck' ? { proxyBypass: s.proxyBypass } : {}),
+            // proxyOnly: when not empty, only these sites go through the proxy (everything else is direct).
+            ...(ext === 'proxydeck' ? { proxyBypass: s.proxyBypass, proxyMode: s.proxyMode, proxyOnly: s.proxyMode === 'only' ? s.proxyOnly : [] } : {}),
             serverTime: services.clock.now()
         });
     });
