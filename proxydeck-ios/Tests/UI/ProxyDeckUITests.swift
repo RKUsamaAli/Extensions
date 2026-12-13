@@ -106,7 +106,9 @@ final class ProxyDeckUITests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         toggle.tap()
         // The Simulator has no VPN: the app must show a message, not hang or crash.
-        XCTAssertTrue(app.staticTexts["home.message"].waitForExistence(timeout: 20))
+        let msg = app.staticTexts["home.message"]
+        XCTAssertTrue(msg.waitForExistence(timeout: 20))
+        XCTAssertTrue(msg.label.contains("can't run in the Simulator"), msg.label)
         shot("Connect in the Simulator")
     }
 

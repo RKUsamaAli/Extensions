@@ -113,7 +113,7 @@ jobs:
           echo "--- fakes.log"; tail -n 50 fakes.log || true
           echo "--- hub.log"; tail -n 50 hub.log || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: proxydeck-ios-test-results

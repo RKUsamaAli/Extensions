@@ -129,6 +129,16 @@ final class LogicTests: XCTestCase {
         XCTAssertNil(Scoring.score([], now: now).nowText)
     }
 
+    func testVpnErrorsInPlainWords() {
+        let denied = NSError(domain: "NEVPNErrorDomain", code: 5, userInfo: [NSLocalizedDescriptionKey: "permission denied"])
+        XCTAssertEqual(VPNErrors.message(denied, simulator: false), "ProxyDeck needs your permission to add a VPN configuration. Tap the switch again and choose Allow.")
+        let ipc = NSError(domain: "NEConfigurationErrorDomain", code: 11, userInfo: [NSLocalizedDescriptionKey: "IPC failed"])
+        XCTAssertFalse(VPNErrors.message(ipc, simulator: false).contains("IPC"), "no raw iOS texts")
+        XCTAssertTrue(VPNErrors.message(ipc, simulator: true).contains("Simulator"))
+        XCTAssertTrue(VPNErrors.message(NSError(domain: "NEVPNErrorDomain", code: 2), simulator: false).contains("turned off"))
+        XCTAssertTrue(VPNErrors.message(NSError(domain: "Other", code: 9, userInfo: [NSLocalizedDescriptionKey: "boom"]), simulator: false).hasSuffix("boom"))
+    }
+
     func testTunnelStatusTexts() {
         XCTAssertEqual(TunnelState(status: .authFailed).statusText, "The proxy refused the login")
         XCTAssertEqual(TunnelState(status: .error, detail: "No internet connection").statusText, "No internet connection")

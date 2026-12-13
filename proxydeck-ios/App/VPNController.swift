@@ -49,8 +49,12 @@ final class VPNController: ObservableObject {
     }
 
     func connect() async throws {
-        let m = try await ensureManager()
-        try m.connection.startVPNTunnel()
+        do {
+            let m = try await ensureManager()
+            try m.connection.startVPNTunnel()
+        } catch {
+            throw VPNError(message: VPNErrors.message(error, simulator: VPNErrors.isSimulator))
+        }
     }
 
     func disconnect() {
