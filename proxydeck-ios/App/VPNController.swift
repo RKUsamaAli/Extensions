@@ -1,5 +1,5 @@
 import Foundation
-import NetworkExtension
+@preconcurrency import NetworkExtension
 
 /// The app's handle on the system VPN configuration ("ProxyDeck" under Settings > VPN).
 @MainActor
