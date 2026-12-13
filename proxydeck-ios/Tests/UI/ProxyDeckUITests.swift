@@ -26,10 +26,13 @@ final class ProxyDeckUITests: XCTestCase {
         let field = secure ? app.secureTextFields[id] : app.textFields[id]
         XCTAssertTrue(field.waitForExistence(timeout: 10), "\(id) is missing")
         field.tap()
-        if let old = field.value as? String, !old.isEmpty, old != field.placeholderValue {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+        // Clear what is there (the server field starts with the default address, which can
+        // equal the placeholder text).
+        if let old = field.value as? String, !old.isEmpty {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2))
         }
         field.typeText(text)
+        if !secure { XCTAssertEqual(field.value as? String, text, "\(id) holds what was typed") }
     }
 
     private func signIn(password: String = "password-123") {
