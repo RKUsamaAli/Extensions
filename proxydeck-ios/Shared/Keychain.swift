@@ -7,6 +7,13 @@ import Security
 enum Keychain {
     private static let service = "proxydeck"
 
+    #if targetEnvironment(simulator)
+    /// Unsigned simulator builds (CI, tests) have no keychain access group: keep items in memory.
+    private static var memory: [String: Data] = [:]
+    private static let memoryLock = NSLock()
+    private static func noEntitlement(_ s: OSStatus) -> Bool { s == errSecMissingEntitlement }
+    #endif
+
     private static func base(_ key: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
@@ -21,13 +28,26 @@ enum Keychain {
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        #if targetEnvironment(simulator)
+        if noEntitlement(status) { memoryLock.lock(); defer { memoryLock.unlock() }; return memory[key] }
+        #endif
+        guard status == errSecSuccess else { return nil }
         return out as? Data
     }
 
     @discardableResult
     static func set(_ data: Data?, for key: String) -> Bool {
         let q = base(key)
+        #if targetEnvironment(simulator)
+        var probe = q
+        probe[kSecReturnData as String] = false
+        if noEntitlement(SecItemCopyMatching(probe as CFDictionary, nil)) {
+            memoryLock.lock(); defer { memoryLock.unlock() }
+            memory[key] = data
+            return true
+        }
+        #endif
         guard let data else {
             let s = SecItemDelete(q as CFDictionary)
             return s == errSecSuccess || s == errSecItemNotFound

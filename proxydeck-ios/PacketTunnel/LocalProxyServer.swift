@@ -23,11 +23,13 @@ final class LocalProxyServer: @unchecked Sendable {
     private var listener: NWListener?
     private let lock = NSLock()
     private var _upstream: UpstreamProxy
+    private var _policy: RoutingPolicy
     weak var events: LocalProxyEvents?
 
-    init(port: UInt16, upstream: UpstreamProxy) {
+    init(port: UInt16, upstream: UpstreamProxy, policy: RoutingPolicy) {
         self.port = port
         self._upstream = upstream
+        self._policy = policy
     }
 
     /// The proxy new connections use (switching proxies doesn't need a restart).
@@ -36,7 +38,37 @@ final class LocalProxyServer: @unchecked Sendable {
         set { lock.lock(); _upstream = newValue; lock.unlock() }
     }
 
+    /// Which sites go through the proxy; the others are opened directly.
+    var policy: RoutingPolicy {
+        get { lock.lock(); defer { lock.unlock() }; return _policy }
+        set { lock.lock(); _policy = newValue; lock.unlock() }
+    }
+
+    /// Starts listening; returns once the port is open (or throws).
+    func start() async throws {
+        let l = try makeListener()
+        let once = Once()
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            l.stateUpdateHandler = { state in
+                switch state {
+                case .ready: if once.fire() { cont.resume() }
+                case .failed(let e): if once.fire() { cont.resume(throwing: e) }
+                case .cancelled: if once.fire() { cont.resume(throwing: UpstreamError.unreachable("listener cancelled")) }
+                default: break
+                }
+            }
+            l.start(queue: queue)
+            listener = l
+        }
+    }
+
     func start() throws {
+        let l = try makeListener()
+        l.start(queue: queue)
+        listener = l
+    }
+
+    private func makeListener() throws -> NWListener {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port) ?? 9178)
@@ -46,8 +78,7 @@ final class LocalProxyServer: @unchecked Sendable {
             let session = ProxySession(client: Conn(conn, queue: self.queue), server: self)
             Task { await session.run() }
         }
-        l.start(queue: queue)
-        listener = l
+        return l
     }
 
     func stop() {
@@ -57,7 +88,7 @@ final class LocalProxyServer: @unchecked Sendable {
 }
 
 /// One client connection to the local proxy.
-private final class ProxySession: @unchecked Sendable {
+final class ProxySession: @unchecked Sendable {
     let client: Conn
     let server: LocalProxyServer
 
@@ -81,13 +112,16 @@ private final class ProxySession: @unchecked Sendable {
                 return
             }
             let up = server.upstream
+            let policy = server.policy
             if head.method == "CONNECT" {
                 let (host, port) = Self.hostPort(head.target, defaultPort: 443)
                 site = host
-                let c = try await Upstream.open(up, to: host, port: port)
+                let viaProxy = policy.usesProxy(host)
+                let c: Conn
+                if viaProxy { c = try await Upstream.open(up, to: host, port: port) } else { c = try await Self.direct(host, port) }
                 upstreamConn = c
                 try await client.send("HTTP/1.1 200 Connection established\r\n\r\n")
-                server.events?.proxyWorked()
+                if viaProxy { server.events?.proxyWorked() }
                 await Self.pipe(client, c)
             } else {
                 guard let url = URL(string: head.target), let host = url.host else {
@@ -101,15 +135,20 @@ private final class ProxySession: @unchecked Sendable {
                 headers.append(("Connection", "close"))
                 let c: Conn
                 let line: String
-                switch up.scheme {
-                case .http, .https:
+                var path = url.path.isEmpty ? "/" : url.path
+                if let q = url.query { path += "?" + q }
+                let viaProxy = policy.usesProxy(host)
+                switch viaProxy ? up.scheme : nil {
+                case nil:
+                    // Not a proxied site: straight to it.
+                    c = try await Self.direct(host, url.port ?? 80)
+                    line = "\(head.method) \(path) \(head.version)"
+                case .http?, .https?:
                     c = try await Upstream.connectToProxy(up)
                     if up.hasLogin { headers.append(("Proxy-Authorization", up.basicAuth)) }
                     line = "\(head.method) \(head.target) \(head.version)"
-                case .socks4, .socks5:
+                case .socks4?, .socks5?:
                     c = try await Upstream.open(up, to: host, port: url.port ?? 80)
-                    var path = url.path.isEmpty ? "/" : url.path
-                    if let q = url.query { path += "?" + q }
                     line = "\(head.method) \(path) \(head.version)"
                 }
                 upstreamConn = c
@@ -121,12 +160,12 @@ private final class ProxySession: @unchecked Sendable {
                 // An HTTP proxy answers 407 here when it refuses the login.
                 let first = try await c.receive()
                 if let first {
-                    if Upstream.statusCode(first) == 407 {
+                    if viaProxy, Upstream.statusCode(first) == 407 {
                         server.events?.proxyLoginRefused()
                         try? await client.send(Self.reply(502, "\(AppConfig.brand): the proxy refused the login."))
                         return
                     }
-                    server.events?.proxyWorked()
+                    if viaProxy { server.events?.proxyWorked() }
                     try await client.send(first)
                 }
                 await Self.pipe(client, c)
@@ -144,6 +183,18 @@ private final class ProxySession: @unchecked Sendable {
         } catch {
             // The browser went away, or a read failed mid-transfer: nothing to report.
         }
+    }
+
+    /// A connection straight to the site (not through the proxy).
+    static func direct(_ host: String, _ port: Int) async throws -> Conn {
+        let c = Conn(host: host, port: port, tls: false)
+        do {
+            try await c.start(timeout: 12)
+        } catch {
+            // The site itself is down: not the proxy's fault.
+            throw UpstreamError.refused("can't reach \(host)")
+        }
+        return c
     }
 
     /// Copies bytes both ways until either side closes.
@@ -185,7 +236,7 @@ private final class ProxySession: @unchecked Sendable {
 }
 
 /// The request line and headers of an HTTP request.
-private struct RequestHead {
+struct RequestHead {
     var method: String
     var target: String
     var version: String

@@ -16,6 +16,7 @@ struct SettingsView: View {
                         row("Access until", Date(ms: exp).formatted(date: .abbreviated, time: .omitted))
                     }
                     Button("Sign out", role: .destructive) { confirmSignOut = true }
+                        .accessibilityIdentifier("settings.signout")
                 }
                 Section {
                     Text(model.rules.summary)

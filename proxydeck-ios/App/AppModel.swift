@@ -298,6 +298,7 @@ final class AppModel: ObservableObject {
     }
 
     private func requestNotifications() async {
+        if AppConfig.isUITest { return }
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
     }
 }

@@ -5,6 +5,16 @@ struct ProxyDeckApp: App {
     @StateObject private var model = AppModel()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        // UI tests start from a signed-out app.
+        if AppConfig.isUITest, ProcessInfo.processInfo.arguments.contains("-reset") {
+            SharedStore.clearAccount()
+            var t = SharedStore.tokens
+            t.apiBase = ""
+            SharedStore.tokens = t
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

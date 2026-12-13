@@ -24,6 +24,7 @@ struct HomeView: View {
                         Label(m, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                             .font(.subheadline)
+                            .accessibilityIdentifier("home.message")
                     }
                 }
                 Section {
@@ -34,6 +35,8 @@ struct HomeView: View {
                     ForEach(shown) { p in
                         ProxyRow(profile: p)
                             .contentShape(Rectangle())
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("proxy.\(p.displayName)")
                             .onTapGesture { Task { await model.select(p) } }
                             .swipeActions(edge: .trailing) {
                                 Button("Test") { Task { await model.test([p]) } }.tint(.blue)
@@ -49,7 +52,7 @@ struct HomeView: View {
                     HStack {
                         Text("Proxies")
                         Spacer()
-                        Text(model.rules.summary).textCase(nil)
+                        Text(model.rules.summary).textCase(nil).accessibilityIdentifier("home.rules")
                     }
                 } footer: {
                     Text("Tap a proxy to use it. Swipe left to test it. Scores use the current exit IP's checks from the last 24 h; grey = not checked recently.")
@@ -62,10 +65,12 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Test all") { Task { await model.test(model.profiles) } }
                         .disabled(model.profiles.isEmpty || !model.testing.isEmpty)
+                        .accessibilityIdentifier("home.testAll")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
+                        .accessibilityIdentifier("home.settings")
                 }
             }
             .sheet(item: $details) { p in ProxyDetailView(profile: p) }
@@ -87,6 +92,7 @@ struct ConnectCard: View {
                 if let s { ScoreRing(score: s, size: 52) }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(p?.displayName ?? "No proxy selected").font(.headline)
+                        .accessibilityIdentifier("connect.proxy")
                     HStack(spacing: 6) {
                         StatusDot(state: model.tunnel)
                         Text(vpn.isOn ? model.tunnel.statusText : "Off").font(.subheadline).foregroundStyle(.secondary)
@@ -95,6 +101,7 @@ struct ConnectCard: View {
                 Spacer()
                 Toggle("", isOn: Binding(get: { vpn.isOn }, set: { _ in Task { await model.toggle() } }))
                     .labelsHidden()
+                    .accessibilityIdentifier("connect.toggle")
                     .disabled(p == nil)
             }
             if vpn.isOn || s?.lastChecked != nil {
@@ -110,6 +117,7 @@ struct ConnectCard: View {
                     HStack(spacing: 6) {
                         if let ip = (vpn.isOn ? model.tunnel.exitIp : nil) ?? s?.lastIp {
                             Text("IP \(ip)").font(.subheadline.monospaced())
+                                .accessibilityIdentifier("connect.ip")
                         }
                         if let p, let rep = model.reputation(p) { Pill(text: rep.short, color: rep.tone.color) }
                     }
@@ -120,9 +128,11 @@ struct ConnectCard: View {
                 if p?.usesSession == true {
                     Button { Task { await model.newIP() } } label: { Label("New IP", systemImage: "arrow.triangle.2.circlepath") }
                         .buttonStyle(.bordered)
+                        .accessibilityIdentifier("connect.newip")
                 }
                 Button { Task { await model.checkNow() } } label: { Label("Check now", systemImage: "speedometer") }
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier("connect.check")
                     .disabled(p == nil)
             }
         }

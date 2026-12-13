@@ -32,25 +32,15 @@ enum ConnectionService {
         var session: Int? = nil
         if p.usesSession {
             var sessions = SharedStore.sessions
-            let cur = sessions[p.id]
-            if cur == nil || cur! < p.sessionStart || cur! > p.sessionEnd { sessions[p.id] = p.sessionStart }
+            sessions[p.id] = Username.currentSession(sessions[p.id], start: p.sessionStart, end: p.sessionEnd)
             session = sessions[p.id]
             SharedStore.sessions = sessions
         }
-        let username: String
         do {
-            username = try Username.render(p.usernameTemplate, session: session, country: p.country, city: p.city)
+            return try TunnelConfig.make(p, session: session, rules: SharedStore.rules, apiBase: SharedStore.tokens.apiBase)
         } catch {
             throw Problem(message: "\(p.displayName): \(error.localizedDescription)")
         }
-        let serverHost = URL(string: SharedStore.tokens.apiBase)?.host
-        return TunnelConfig(
-            profileId: p.id,
-            profileName: p.displayName,
-            upstream: UpstreamProxy(scheme: p.scheme, host: p.host, port: p.port, username: username, password: p.password),
-            rules: SharedStore.rules,
-            direct: [serverHost].compactMap { $0 }
-        )
     }
 
     static func connect(_ id: String? = nil) async throws {
@@ -85,7 +75,8 @@ enum ConnectionService {
         var sessions = SharedStore.sessions
         sessions[p.id] = Username.nextSession(sessions[p.id], start: p.sessionStart, end: p.sessionEnd)
         SharedStore.sessions = sessions
-        try await connect(p.id)
+        // Connected: switch now. Off: the next connect or check uses the new session.
+        if vpn.isOn { try await connect(p.id) } else { changed() }
         SharedStore.queue("app", log: LogEntry(event: "new_session", profile: p.displayName, profileId: p.id, detail: "session \(sessions[p.id] ?? 0)"))
     }
 

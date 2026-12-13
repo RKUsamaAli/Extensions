@@ -32,7 +32,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, LocalProxyEvents {
         pathMonitor.pathUpdateHandler = { [weak self] path in self?.online = path.status == .satisfied }
         pathMonitor.start(queue: DispatchQueue(label: "proxydeck.path"))
 
-        let srv = LocalProxyServer(port: AppConfig.localProxyPort, upstream: cfg.upstream)
+        let srv = LocalProxyServer(port: AppConfig.localProxyPort, upstream: cfg.upstream, policy: cfg.policy)
         srv.events = self
         do {
             try srv.start()
@@ -79,6 +79,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, LocalProxyEvents {
                 let rulesChanged = cfg.rules != config?.rules || cfg.direct != config?.direct
                 config = cfg
                 server?.upstream = cfg.upstream
+                server?.policy = cfg.policy
                 loginRefusals = []
                 setState { $0 = TunnelState(status: .connecting, profileId: cfg.profileId, profileName: cfg.profileName) }
                 if rulesChanged { try? await applySettings(Self.networkSettings(cfg)) }
@@ -114,14 +115,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, LocalProxyEvents {
         proxy.httpsEnabled = true
         proxy.httpsServer = local
         proxy.excludeSimpleHostnames = true
-        // matchDomains: which sites use the proxy. [""] = all of them.
-        proxy.matchDomains = cfg.rules.only.isEmpty ? [""] : cfg.rules.only + AppConfig.ipCheckHosts
-        var exceptions = ["localhost", "*.local", "127.0.0.1", "captive.apple.com"]
-        for h in cfg.direct + cfg.rules.bypass where !h.isEmpty {
-            exceptions.append(h)
-            exceptions.append("*.\(h)")
-        }
-        proxy.exceptionList = exceptions
+        // A first filter only (iOS matches by suffix); the local proxy applies the exact rules.
+        let policy = cfg.policy
+        proxy.matchDomains = policy.matchDomains
+        proxy.exceptionList = policy.exceptionList
         s.proxySettings = proxy
         return s
     }

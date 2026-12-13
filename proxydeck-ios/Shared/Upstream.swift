@@ -332,20 +332,37 @@ enum ProxyTester {
         let code = Upstream.statusCode(body)
         if code == 407 { throw UpstreamError.authRefused }
         guard code == 200 else { throw UpstreamError.refused("IP check HTTP \(code.map(String.init) ?? "?")") }
-        guard let r = body.range(of: Upstream.crlf2), let ip = parseIp(String(decoding: body[r.upperBound...], as: UTF8.self)) else {
+        guard let r = body.range(of: Upstream.crlf2), let ip = ipFromBody(String(decoding: body[r.upperBound...], as: UTF8.self)) else {
             throw UpstreamError.badReply("no IP in the answer")
         }
         return Result(ip: ip, ms: Int(Date().timeIntervalSince(started) * 1000))
     }
 
-    /// {"ip":"1.2.3.4"}, "1.2.3.4\n" or a chunked body -> "1.2.3.4".
+    /// {"ip":"1.2.3.4"} or "1.2.3.4\n" -> "1.2.3.4" (same rules as the extension); nil when no IP.
     static func parseIp(_ text: String) -> String? {
-        if let d = text.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let ip = obj["ip"] as? String {
-            return ip
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("{") {
+            guard let d = t.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+            t = (obj["ip"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
-        if let m = text.range(of: #"\b\d{1,3}(\.\d{1,3}){3}\b"#, options: .regularExpression) { return String(text[m]) }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.contains(":"), trimmed.count <= 45, trimmed.allSatisfy({ $0.isHexDigit || $0 == ":" }) { return trimmed }
+        let parts = t.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 4, parts.allSatisfy({ (1...3).contains($0.count) && $0.allSatisfy(\.isASCIIDigit) && Int($0)! <= 255 }) {
+            return t
+        }
+        if t.contains(":"), t.count <= 39, t.allSatisfy({ $0.isHexDigit || $0 == ":" }) { return t }
         return nil
     }
+
+    /// The IP in an HTTP body, plain or chunked ("d\r\n1.2.3.4\r\n0\r\n\r\n").
+    static func ipFromBody(_ body: String) -> String? {
+        if let ip = parseIp(body) { return ip }
+        for line in body.components(separatedBy: "\r\n") {
+            if let ip = parseIp(line) { return ip }
+        }
+        return nil
+    }
+}
+
+extension Character {
+    var isASCIIDigit: Bool { ("0"..."9").contains(self) }
 }

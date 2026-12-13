@@ -19,6 +19,9 @@ enum AppConfig {
     /// Server address pre-filled on the sign-in screen.
     static var defaultServer: String { info("DefaultServer") ?? "" }
 
+    /// Launched by the UI tests: no permission prompts, no Live Activities.
+    static var isUITest: Bool { ProcessInfo.processInfo.arguments.contains("-UITests") }
+
     static var version: String { info("CFBundleShortVersionString") ?? "1.0.0" }
     /// What the server sees. "+ios" gives the app its own minimum version in Settings.
     static var clientVersion: String { "\(version)+ios" }

@@ -30,6 +30,7 @@ struct SignInView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused($focus, equals: .server)
+                        .accessibilityIdentifier("signin.server")
                 }
                 Section("Account") {
                     TextField("Username", text: $username)
@@ -37,13 +38,15 @@ struct SignInView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused($focus, equals: .username)
+                        .accessibilityIdentifier("signin.username")
                     SecureField("Password", text: $password)
                         .textContentType(.password)
                         .focused($focus, equals: .password)
+                        .accessibilityIdentifier("signin.password")
                         .onSubmit(signIn)
                 }
                 if let err = model.signInError {
-                    Section { Text(err).foregroundStyle(.red) }
+                    Section { Text(err).foregroundStyle(.red).accessibilityIdentifier("signin.error") }
                 }
                 Section {
                     Button(action: signIn) {
@@ -53,6 +56,7 @@ struct SignInView: View {
                             Spacer()
                         }
                     }
+                    .accessibilityIdentifier("signin.button")
                     .disabled(model.loading || server.isEmpty || username.isEmpty || password.isEmpty)
                 }
             }

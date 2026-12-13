@@ -117,8 +117,31 @@ These can't be checked without real hardware:
 - A wrong proxy password shows "Proxy refused the login" and sends one notification, not repeated ones.
 - With Airplane Mode on, the app says "No internet connection" and doesn't record a proxy failure.
 
-## Continuous integration
+## Tests
 
-`.github/workflows/proxydeck-ios.yml` generates the project and builds it for the iOS Simulator
-without code signing on every push that touches `proxydeck-ios/`. It checks that everything compiles;
-it can't test the VPN.
+Everything runs on GitHub's Macs on every push that touches the app, the extension's core
+code or OrbitHub (`.github/workflows/proxydeck-ios.yml`):
+
+| Suite | What it checks |
+| --- | --- |
+| Same as the extension (`Tests/Unit/ParityTests.swift`) | Score, "Now" status, usernames and sessions, which sites use the proxy, IP parsing, names, IP reputation: compared with answers produced by the extension's own TypeScript (`ci/fixtures.mjs` → `Tests/Fixtures/parity.json`). A change on one side only fails the build. |
+| Logic (`Tests/Unit/LogicTests.swift`) | Server data decoding, tunnel settings, iOS routing lists, error texts, the local proxy's request parsing, the shared store and keychain. |
+| Proxies (`Tests/Integration/ProxyIntegrationTests.swift`) | Real traffic through the app's proxy code to test proxies (`ci/fakes.mjs`): HTTP, SOCKS5, SOCKS4; wrong login, dead proxy, refused site; the tunnel's local proxy in "all sites" and "only these sites" mode; switching proxy; 20 connections at once. |
+| Server (`Tests/Integration/HubIntegrationTests.swift`) | Sign-in, rules, proxies, sending checks and logs, token renewal, sign-out, wrong password, no access, server down — against a real OrbitHub (`ci/hub.cjs`). |
+| App (`Tests/UI/ProxyDeckUITests.swift`) | The app in the Simulator: sign in, proxy list, Test all, Check now, New IP, settings, sign out. Screenshots are saved with each run (Actions → the run → Artifacts). |
+
+What only a real iPhone can show: the VPN switching on, iOS sending Safari's traffic to the
+local proxy, widgets and Control Center while the app is closed, and the Live Activity.
+
+Run the tests on your Mac:
+
+```bash
+cd orbithub && npm ci && cd ../proxydeck-ios
+node ci/fakes.mjs &
+node ci/hub.cjs &
+xcodegen generate
+TEST_RUNNER_HUB_URL=http://127.0.0.1:47123 xcodebuild test -project ProxyDeck.xcodeproj -scheme ProxyDeck -destination 'platform=iOS Simulator,name=iPhone 16'
+```
+
+After changing the extension's score, username or routing code, run `node ci/fixtures.mjs`
+(after `npm ci` in `proxydeck/`) and commit `Tests/Fixtures/parity.json`.

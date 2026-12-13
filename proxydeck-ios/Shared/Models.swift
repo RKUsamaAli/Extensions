@@ -153,7 +153,7 @@ struct RoutingRules: Codable, Hashable {
     var only: [String] = []
 
     var summary: String {
-        if !only.isEmpty { return "Only \(only.count) site\(only.count == 1 ? "" : "s") use the proxy" }
+        if !only.isEmpty { return "Only \(only.count) site\(only.count == 1 ? " uses" : "s use") the proxy" }
         if !bypass.isEmpty { return "Every site except \(bypass.count) use\(bypass.count == 1 ? "s" : "") the proxy" }
         return "Every site uses the proxy"
     }
