@@ -119,8 +119,11 @@ final class ProxyDeckUITests: XCTestCase {
         shot("Settings")
         out.tap()
         // Confirm in the dialog.
-        let confirm = app.buttons.matching(identifier: "Sign out").allElementsBoundByIndex.last
-        confirm?.tap()
+        let inDialog = NSPredicate(format: "label == 'Sign out' AND identifier != 'settings.signout'")
+        let confirm = app.buttons.matching(inDialog).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "the confirmation didn't appear")
+        shot("Confirm sign out")
+        confirm.tap()
         XCTAssertTrue(app.buttons["signin.button"].waitForExistence(timeout: 15))
     }
 }
