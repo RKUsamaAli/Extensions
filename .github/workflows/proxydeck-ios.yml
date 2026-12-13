@@ -1,0 +1,32 @@
+name: ProxyDeck iOS
+
+on:
+  push:
+    paths:
+      - 'proxydeck-ios/**'
+      - '.github/workflows/proxydeck-ios.yml'
+  pull_request:
+    paths:
+      - 'proxydeck-ios/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: proxydeck-ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen xcbeautify
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build for the iOS Simulator (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild -project ProxyDeck.xcodeproj -scheme ProxyDeck \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build | xcbeautify --renderer github-actions

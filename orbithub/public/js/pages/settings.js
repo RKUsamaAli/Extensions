@@ -8,6 +8,7 @@ export default async function settingsPage() {
   const err = el("div", { class: "form-error", hidden: true, role: "alert" });
   const allowSignup = el("input", { type: "checkbox", name: "allowSignup", checked: !!v.allowSignup, testid: "settings-allowSignup" });
   const retention = el("input", { type: "number", name: "logRetentionDays", min: 1, max: 3650, value: v.logRetentionDays ?? 90, testid: "settings-logRetentionDays" });
+  const iosMin = el("input", { type: "text", value: v.iosMinVersion && v.iosMinVersion !== "0.0.0" ? v.iosMinVersion : "", placeholder: "e.g. 1.0.0", pattern: "\\d+(\\.\\d+){0,3}", testid: "settings-iosMinVersion" });
   const perExt = EXTS.map((x) => {
     const enabled = el("input", { type: "checkbox", checked: !(v.enabled && v.enabled[x.id] === false), testid: `settings-enabled-${x.id}` });
     const minVersion = el("input", { type: "text", value: (v.minVersion && v.minVersion[x.id]) || "", placeholder: "e.g. 1.6.0", pattern: "\\d+(\\.\\d+){0,3}", testid: `settings-minVersion-${x.id}` });
@@ -22,6 +23,7 @@ export default async function settingsPage() {
         el("label", { class: "check" }, enabled, "Extension switched on"),
         el("p", { class: "hint" }, "Switched off: every install shows \"switched off by admin\" and stops working."),
         field("Minimum version", minVersion, { hint: "Older installs are asked to update. Empty = any version." }),
+        x.id === "proxydeck" ? field("Minimum iPhone app version", iosMin, { hint: "The ProxyDeck iPhone app has its own version numbers. Empty = any version." }) : null,
       ),
     };
   });
@@ -81,6 +83,7 @@ export default async function settingsPage() {
       const values = {
         allowSignup: allowSignup.checked,
         logRetentionDays: Math.max(1, Number(retention.value) || 90),
+        ...(EXTS.some((x) => x.id === "proxydeck") ? { iosMinVersion: iosMin.value.trim() || null } : {}),
         minVersion: Object.fromEntries(perExt.map((p) => [p.x.id, p.minVersion.value.trim() || null])),
         enabled: Object.fromEntries(perExt.map((p) => [p.x.id, p.enabled.checked])),
         ...(bypassCard ? { proxyBypass: bypass.value.split(/[\s,]+/).filter(Boolean), ipReputation: ipRep.checked, proxyMode: modeOnly.checked ? "only" : "all", proxyOnly: only.value.split(/[\s,]+/).filter(Boolean) } : {}),

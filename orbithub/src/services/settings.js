@@ -9,6 +9,7 @@
  *   proxyMode         "all": everything goes through the proxy except proxyBypass;
  *                     "only": only the sites in proxyOnly go through it, the rest connects directly
  *   proxyOnly         sites that use the proxy when proxyMode is "only" (same format as proxyBypass)
+ *   iosMinVersion     oldest ProxyDeck iPhone app allowed (it reports versions as "1.0.0+ios")
  *   ipReputation      look up proxy exit IPs at proxycheck.io (risk score, proxy / VPN / hosting flags)
  */
 const { EXTS, isExt } = require('../lib/util');
@@ -22,6 +23,7 @@ const DEFAULTS = Object.freeze({
     proxyBypass: [],
     ipReputation: false,
     proxyMode: 'all',
+    iosMinVersion: '0.0.0',
     proxyOnly: []
 });
 
@@ -78,6 +80,11 @@ function createSettings({ db, clock }) {
             if (bad.length) fields[key] = `Not a site name: ${bad.slice(0, 3).join(', ')}`;
             else if (out.length > 300) fields[key] = 'At most 300 sites.';
             else next[key] = out.sort();
+        }
+        if ('iosMinVersion' in patch) {
+            const iv = patch.iosMinVersion === null || patch.iosMinVersion === '' ? '0.0.0' : String(patch.iosMinVersion);
+            if (!VERSION_RE.test(iv)) fields.iosMinVersion = 'Use a version like 1.0.0.';
+            else next.iosMinVersion = iv;
         }
         if ('proxyMode' in patch) {
             if (patch.proxyMode !== 'all' && patch.proxyMode !== 'only') fields.proxyMode = 'Choose "all" or "only".';

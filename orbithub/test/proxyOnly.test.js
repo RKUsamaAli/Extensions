@@ -33,3 +33,23 @@ test('only these sites: validated, needs at least one site, sent at bootstrap on
         await close();
     }
 });
+
+test('the iPhone app ("1.0.0+ios") has its own minimum version', async () => {
+    const s = makeServices();
+    const admin = addUser(s, 'boss', { role: 'admin' });
+    addUser(s, 'ali', { ents: { proxydeck: {} } });
+    s.settings.update({ minVersion: { proxydeck: '1.0.13' }, iosMinVersion: '1.2.0' }, admin);
+    assert.throws(() => s.settings.update({ iosMinVersion: 'x' }, admin), (e) => e.code === 'validation_error');
+    const { call, close } = await startApp(s);
+    try {
+        const login = (version) => call('POST', '/api/v1/auth/login', { body: { username: 'ali', password: 'password-123', client: { ...extClient('proxydeck', 'iphone-1'), version } } });
+        assert.equal((await login('1.1.0+ios')).json.code, 'update_required');
+        const ok = await login('1.2.0+ios');
+        assert.equal(ok.status, 200, 'the extension minimum (1.0.13) does not apply to the app');
+        const b = await call('GET', '/api/v1/bootstrap?ext=proxydeck', { token: ok.json.accessToken, headers: { 'x-client': 'proxydeck/1.2.0+ios' } });
+        assert.equal(b.status, 200);
+        assert.equal((await login('1.0.12')).json.code, 'update_required', 'extensions still use their own minimum');
+    } finally {
+        await close();
+    }
+});
