@@ -2,6 +2,8 @@
 // user's proxies/scores/logs into session storage, saving changes, sending
 // logs and checks in batches, and the one-time upload of old local data.
 import type { IpReputation } from "../core/reputation";
+import type { RecheckResult } from "../core/recheck";
+import { within } from "../core/auth";
 import {
   chunk,
   checksToStats,
@@ -169,6 +171,19 @@ export function loadAll(force = false): Promise<void> {
 }
 
 // ---- proxies ----
+
+/** Asks the server to check a proxy with the exact username the browser was refused with.
+ * null when the server can't be asked (signed out, offline, no answer in 25 s). */
+export async function recheckLogin(proxyId: string, username: string): Promise<RecheckResult | null> {
+  if (!username) return null;
+  try {
+    if (!(await isSignedIn())) return null;
+    const call = hub.post<RecheckResult>(`/${EXT}/proxies/${encodeURIComponent(proxyId)}/recheck`, { username });
+    return await within(call.catch(() => null), 25_000, null);
+  } catch {
+    return null;
+  }
+}
 
 // Proxies are added, edited and deleted only in the web panel (the server refuses these
 // changes from the extension). The extension reads them and sends checks and logs.

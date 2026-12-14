@@ -53,6 +53,9 @@ interface SessionData {
   bootstrapAt: number | null;
   /** Last time a page loaded through the proxy (proof that it works). */
   lastOkAt: number | null;
+  /** Last time the browser was refused (407) but the server's check with the same login
+   * worked: the extension then retries once instead of turning the proxy off. */
+  browserOnlyAt: number | null;
 
   // ---- server sign-in and cached server data ----
   accessToken: string | null;
@@ -111,6 +114,7 @@ const SESSION_DEFAULTS: SessionData = {
   proxyUnresponsive: false,
   softError: false,
   lastOkAt: null,
+  browserOnlyAt: null,
   accessToken: null,
   accessExpiresAt: null,
   auth: null,
