@@ -3,7 +3,7 @@ import { formatDuration } from "../core/format";
 import type { ProxyProfile } from "../core/types";
 import { IP_CHECK_TIMEOUT_MS, TEST_URL } from "../shared/config";
 import { activeProfile, getLocal, getSession, log, profiles as loadProfiles, recordResult, setSession, who } from "../shared/storage";
-import { applyProxy, clearProxy, directHosts, forgetProxyLogin, setProxySettings } from "./proxy";
+import { applyProxy, clearProxy, directHosts, onlyHosts, forgetProxyLogin, setProxySettings } from "./proxy";
 
 /**
  * Tests proxies one at a time without changing what the user browses through.
@@ -30,7 +30,7 @@ export async function runTests(ids: string[] | undefined): Promise<void> {
   await log({ level: "info", event: "test_start", detail: `${targets.length} prox${targets.length === 1 ? "y" : "ies"}` });
 
   try {
-    await setProxySettings({ mode: "pac_script", pacScript: { data: buildTestPac(profiles, fallback, await directHosts()), mandatory: true } });
+    await setProxySettings({ mode: "pac_script", pacScript: { data: buildTestPac(profiles, fallback, await directHosts(), await onlyHosts()), mandatory: true } });
 
     for (let i = 0; i < targets.length; i++) {
       const p = targets[i]!;

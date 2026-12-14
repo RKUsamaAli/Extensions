@@ -39,8 +39,11 @@ function createAuth({ db, clock, config, jwt, users, settings, audit }) {
     function checkExtension(user, ext, version) {
         const s = settings.getAll();
         if (!s.enabled[ext]) throw E.extDisabled(ext);
-        const min = s.minVersion[ext];
-        if (min && min !== '0.0.0' && compareVersions(version || '0', min) < 0) throw E.updateRequired(min);
+        // The iPhone app reports "1.0.0+ios" and has its own minimum version.
+        const ios = /\+ios$/i.test(String(version || ''));
+        const min = ios ? s.iosMinVersion : s.minVersion[ext];
+        const v = String(version || '0').replace(/\+ios$/i, '');
+        if (min && min !== '0.0.0' && compareVersions(v, min) < 0) throw E.updateRequired(min);
         const ent = users.entitlementFor(user, ext);
         if (!ent) throw E.noEntitlement(ext);
         if (!ent.active) throw E.expired(ext, ent.expiresAt);

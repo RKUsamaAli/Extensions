@@ -1,0 +1,124 @@
+name: ProxyDeck iOS
+
+on:
+  push:
+    paths:
+      - 'proxydeck-ios/**'
+      - 'proxydeck/src/core/**'
+      - 'orbithub/src/**'
+      - '.github/workflows/proxydeck-ios.yml'
+  pull_request:
+    paths:
+      - 'proxydeck-ios/**'
+      - 'proxydeck/src/core/**'
+      - 'orbithub/src/**'
+  workflow_dispatch:
+
+concurrency:
+  group: proxydeck-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The app must give the same scores, usernames and routing answers as the extension.
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: proxydeck
+      - name: Fixtures match the extension's code
+        run: node proxydeck-ios/ci/fixtures.mjs --check
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install the test server's packages
+        run: npm ci --omit=dev
+        working-directory: orbithub
+      - name: Install XcodeGen
+        run: brew install xcodegen xcbeautify
+      - name: Generate the Xcode project
+        run: xcodegen generate
+        working-directory: proxydeck-ios
+
+      - name: Start the test proxies and a seeded OrbitHub
+        working-directory: proxydeck-ios
+        run: |
+          nohup node ci/fakes.mjs > fakes.log 2>&1 &
+          nohup node ci/hub.cjs > hub.log 2>&1 &
+          for port in 18080 18081 18082 18083 47123; do
+            for i in $(seq 1 60); do nc -z 127.0.0.1 $port && break; sleep 0.5; done
+            nc -z 127.0.0.1 $port || { echo "port $port did not open"; cat fakes.log hub.log; exit 1; }
+          done
+          echo "test services up"
+
+      - name: Build the app, the tunnel and the widgets (device SDK, no signing)
+        working-directory: proxydeck-ios
+        run: |
+          set -o pipefail
+          xcodebuild -project ProxyDeck.xcodeproj -scheme ProxyDeck \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO \
+            build | xcbeautify --renderer github-actions
+
+      - name: Pick a Simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          runtimes = sorted((k for k in d if "iOS" in k), key=lambda k: [int(x) for x in k.rsplit("iOS-", 1)[1].split("-")])
+          for rt in reversed(runtimes):
+              phones = [x for x in d[rt] if x["name"].startswith("iPhone")]
+              if phones:
+                  print(phones[0]["udid"]); break
+          ')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl list devices | grep "$UDID"
+
+      - name: Unit, integration and UI tests
+        working-directory: proxydeck-ios
+        env:
+          TEST_RUNNER_HUB_URL: http://127.0.0.1:47123
+          TEST_RUNNER_PROXYDECK_CI: '1'
+        run: |
+          set -o pipefail
+          xcodebuild -project ProxyDeck.xcodeproj -scheme ProxyDeck \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/sim \
+            -resultBundlePath build/Tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            test | xcbeautify --renderer github-actions
+
+      - name: Test summary and screenshots
+        if: always()
+        working-directory: proxydeck-ios
+        run: |
+          if [ -d build/Tests.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path build/Tests.xcresult --compact || true
+            mkdir -p build/screenshots
+            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/screenshots || true
+            xcrun xccov view --report --only-targets build/Tests.xcresult || true
+          fi
+          echo "--- fakes.log"; tail -n 50 fakes.log || true
+          echo "--- hub.log"; tail -n 50 hub.log || true
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: proxydeck-ios-test-results
+          path: |
+            proxydeck-ios/build/Tests.xcresult
+            proxydeck-ios/build/screenshots
+          if-no-files-found: ignore
+          retention-days: 14

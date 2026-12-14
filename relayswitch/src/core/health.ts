@@ -32,7 +32,7 @@ export function parseIp(text: string): string | null {
  * addresses (the bypass list) and the hosts in `direct` (the ext-hub server).
  * Pages that load from anywhere else prove the proxy works.
  */
-export function isDirectUrl(url: string, direct: readonly string[] = []): boolean {
+export function isDirectUrl(url: string, direct: readonly string[] = [], only: readonly string[] = []): boolean {
   let host: string;
   try {
     const u = new URL(url);
@@ -42,6 +42,8 @@ export function isDirectUrl(url: string, direct: readonly string[] = []): boolea
     return true;
   }
   if (hostIn(host, direct)) return true;
+  // "Only these sites" mode: any other site connects directly.
+  if (only.length && !hostIn(host, only)) return true;
   if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || !host.includes(".") && !host.includes(":")) return true;
   const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
   if (m) {

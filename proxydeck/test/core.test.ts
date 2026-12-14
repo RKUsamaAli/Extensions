@@ -200,3 +200,38 @@ describe("reputationLabel", () => {
     expect(reputationLabel({ risk: 3, flags: [], type: "Residential", provider: "ISP", checkedAt: 1 })).toMatchObject({ text: "Risk 3 · Residential", tone: "ok" });
   });
 });
+
+import { buildOnlyPac } from "../src/core/pac";
+import { isDirectUrl } from "../src/core/health";
+
+describe("only these sites use the proxy", () => {
+  const pacFn = (src: string) =>
+    new Function("dnsDomainIs", "isPlainHostName", "shExpMatch", "isInNet", `${src}; return FindProxyForURL;`)(
+      (h: string, d: string) => h.endsWith(d),
+      () => false,
+      () => false,
+      () => false,
+    ) as (u: string, h: string) => string;
+  it("sends listed sites, their subdomains and the IP check through the proxy, the rest direct", () => {
+    const f = pacFn(buildOnlyPac("PROXY 1.2.3.4:80", ["shop.example.com", "*.api.test"], ["hub.example.org"]));
+    expect(f("https://shop.example.com/", "shop.example.com")).toBe("PROXY 1.2.3.4:80");
+    expect(f("https://m.shop.example.com/", "m.shop.example.com")).toBe("PROXY 1.2.3.4:80");
+    expect(f("https://v2.api.test/", "v2.api.test")).toBe("PROXY 1.2.3.4:80");
+    expect(f("https://api.ipify.org/", "api.ipify.org")).toBe("PROXY 1.2.3.4:80");
+    expect(f("https://example.com/", "example.com")).toBe("DIRECT");
+    expect(f("https://notshop.example.com.evil/", "notshop.example.com.evil")).toBe("DIRECT");
+    expect(f("https://hub.example.org/", "hub.example.org")).toBe("DIRECT");
+  });
+  it("test runs keep other traffic on the only list", () => {
+    const prof = { id: "abc", name: "", scheme: "http" as const, host: "1.2.3.4", port: 80, usernameTemplate: "", password: "", country: "", city: "", sessionStart: 0, sessionEnd: 0 };
+    const f = pacFn(buildTestPac([prof], "PROXY 9.9.9.9:1", [], ["shop.example.com"]));
+    expect(f("http://api.ipify.org/?rs_test=abc", "api.ipify.org")).toBe("PROXY 1.2.3.4:80");
+    expect(f("https://shop.example.com/", "shop.example.com")).toBe("PROXY 9.9.9.9:1");
+    expect(f("https://other.test/", "other.test")).toBe("DIRECT");
+  });
+  it("pages of other sites don't prove the proxy works", () => {
+    expect(isDirectUrl("https://other.test/", [], ["shop.example.com"])).toBe(true);
+    expect(isDirectUrl("https://shop.example.com/", [], ["shop.example.com"])).toBe(false);
+    expect(isDirectUrl("https://other.test/", [], [])).toBe(false);
+  });
+});
