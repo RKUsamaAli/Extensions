@@ -28,6 +28,7 @@ import {
   legacyInfo,
   legacyProxyLines,
   loadAll,
+  recheckLogin,
   login,
   logout,
   onSignedOut,
@@ -37,6 +38,7 @@ import {
 } from "./sync";
 import { cancelTests, runTests } from "./tester";
 import { checkExitIp, LoginRefused } from "./ipcheck";
+import { authFailAction, recheckVerdict, refusedText, type RecheckResult } from "../core/recheck";
 import { checkErrorText, deviceOnline, isConnectionError } from "../core/netcheck";
 import { isDirectUrl, recentlyOk, SITE_ERROR_GRACE_MS } from "../core/health";
 import { LoginChallenges, within } from "../core/auth";
@@ -164,9 +166,8 @@ async function answerAuth(
   const failures = refused ? session.authFailures + 1 : session.authFailures;
   if (refused) await setSession({ authFailures: failures });
   if (failures >= MAX_AUTH_FAILURES) {
-    await log({ level: "error", event: "auth_fail", ...who(profile) });
-    await recordResult(profile.id, { t: Date.now(), ok: false, error: "Login failed", source: "use" });
-    await turnOff("auth_failed", "Wrong username or password");
+    // Don't hold the request while the server checks the login.
+    void handleAuthFailure(profile, session.sessionId);
     return { cancel: true };
   }
   try {
@@ -182,6 +183,64 @@ async function answerAuth(
   } catch (err) {
     await turnOff("error", errorText(err));
     return { cancel: true };
+  }
+}
+
+/** The username the browser answers with for this proxy and session, or "" if it can't be made. */
+function usernameFor(profile: ProxyProfile, sessionId: number | null): string {
+  try {
+    return renderUsername(profile.usernameTemplate, { session: sessionId, country: profile.country, city: profile.city });
+  } catch {
+    return "";
+  }
+}
+
+/** The server checks the proxy with the same username after the browser got 407.
+ * The server records its check and a log line; reload so they show here. */
+async function serverRecheck(profile: ProxyProfile, username: string): Promise<RecheckResult | null> {
+  if (!username) return null;
+  const r = await recheckLogin(profile.id, username);
+  if (r) void loadAll(true).catch(() => {});
+  return r;
+}
+
+const authFailRunning = new Set<string>();
+
+/** The browser was refused MAX_AUTH_FAILURES times in a row. Before calling it a wrong
+ * login, ask the server to log in with the same username. */
+async function handleAuthFailure(profile: ProxyProfile, sessionId: number | null): Promise<void> {
+  if (authFailRunning.has(profile.id)) return;
+  authFailRunning.add(profile.id);
+  try {
+    const username = usernameFor(profile, sessionId);
+    const r = await serverRecheck(profile, username);
+    const local = await getLocal();
+    // Turned off or switched to another proxy meanwhile.
+    if (!local.enabled || local.activeProfileId !== profile.id) return;
+    const { browserOnlyAt } = await getSession();
+    const action = authFailAction(recheckVerdict(r), browserOnlyAt, Date.now());
+    if (action === "retry") {
+      await log({ level: "warn", event: "auth_retry", ...who(profile), detail: `the browser was refused as ${username}, but the server logged in with it · trying again` });
+      await setSession({ authFailures: 0, browserOnlyAt: Date.now(), status: "connecting", statusDetail: "The browser's login failed, the proxy works (checked by the server) · trying again" });
+      challenges.clear();
+      await applyProxy(profile);
+      await runIpCheck();
+      return;
+    }
+    if (action === "off_browser") {
+      // The proxy accepts this login from the server: not the proxy's fault, not counted.
+      await log({ level: "error", event: "auth_fail", ...who(profile), detail: `browser refused as ${username}; the server logs in fine with the same login` });
+      await turnOff("auth_failed", "This browser's proxy login keeps failing, but the proxy accepts it from the server. Restart the browser and turn it on again.");
+      return;
+    }
+    await log({ level: "error", event: "auth_fail", ...who(profile), detail: r ? `${refusedText(r)} (user ${username})` : `user ${username}` });
+    await recordResult(profile.id, { t: Date.now(), ok: false, error: r ? refusedText(r) : "Login failed", source: "use" });
+    await turnOff("auth_failed", "Wrong username or password");
+  } catch (err) {
+    await log({ level: "error", event: "auth_fail", ...who(profile), detail: errorText(err) });
+    await turnOff("auth_failed", "Wrong username or password");
+  } finally {
+    authFailRunning.delete(profile.id);
   }
 }
 
@@ -391,8 +450,23 @@ async function runIpCheck(): Promise<void> {
     const p = await activeProfile();
     await log({ level: "warn", event: "ip_check_failed", ...who(p), detail: errorText(err) });
     // turnOff may already have set auth_failed (or off) during the check.
+    // Still 407 after asking for the login again: ask the server to log in with the same
+    // username. If it gets in, the proxy and login are fine and only this browser was refused.
+    const recheck = err instanceof LoginRefused && p && status !== "auth_failed" && status !== "off"
+      ? await serverRecheck(p, usernameFor(p, (await getSession()).sessionId))
+      : null;
+    const verdict = recheckVerdict(recheck);
     if (status === "auth_failed" || status === "off" || !(await getLocal()).enabled) {
       // keep it
+    } else if (verdict === "browser" && p) {
+      // Not counted against the proxy. Forget the browser's login and set the proxy again;
+      // the check every minute confirms it.
+      await setSession({ status: "error", softError: true, statusDetail: "The browser's login failed, the proxy works (checked by the server) · trying again", exitIp: null, latencyMs: null, authFailures: 0 });
+      challenges.clear();
+      await applyProxy(p).catch(() => {});
+    } else if (verdict === "proxy" && recheck && p) {
+      await setSession({ status: "error", softError: true, statusDetail: refusedText(recheck) });
+      await recordResult(p.id, { t: Date.now(), ok: false, error: refusedText(recheck), source: "use" });
     } else if (isConnectionError(errorText(err)) && !(await deviceOnline((await getLocal()).apiBase, { onLine: navigator.onLine }))) {
       // This device has no internet right now: not the proxy's fault, so it doesn't count
       // against its score. The check every minute turns it green once the network is back.

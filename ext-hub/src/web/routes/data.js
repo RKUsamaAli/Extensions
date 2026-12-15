@@ -127,6 +127,10 @@ function dataRoutes(services) {
     rs.post('/proxies/server-check', proxiesPanelOnly, async (req, res) => {
         res.json({ results: await proxies.serverCheck(req.actor, (req.body || {}).ids) });
     });
+    // The extension got 407 even after a fresh login: the server checks the same login.
+    rs.post('/proxies/:id/recheck', async (req, res) => {
+        res.json(await proxies.recheck(req.actor, req.params.id, { username: (req.body || {}).username }));
+    });
     rs.post('/proxies', proxiesPanelOnly, (req, res) => res.status(201).json({ item: proxies.create(req.actor, req.body || {}) }));
     rs.post('/proxies/bulk', proxiesPanelOnly, (req, res) => res.status(201).json({ items: proxies.bulkCreate(req.actor, items(req), req.body && req.body.ownerId) }));
     rs.put('/proxies/:id', proxiesPanelOnly, (req, res) => res.json({ item: proxies.update(req.actor, req.params.id, req.body || {}) }));

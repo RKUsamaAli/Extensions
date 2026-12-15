@@ -1,6 +1,9 @@
 import { buildTestPac, pacTarget, TEST_MARK } from "../core/pac";
 import { formatDuration } from "../core/format";
 import type { ProxyProfile } from "../core/types";
+import { recheckVerdict, refusedText } from "../core/recheck";
+import { renderUsername, usesSession } from "../core/username";
+import { loadAll, recheckLogin } from "./sync";
 import { IP_CHECK_TIMEOUT_MS, TEST_URL } from "../shared/config";
 import { activeProfile, getLocal, getSession, log, profiles as loadProfiles, recordResult, setSession, who } from "../shared/storage";
 import { applyProxy, clearProxy, directHosts, onlyHosts, forgetProxyLogin, setProxySettings } from "./proxy";
@@ -62,6 +65,19 @@ export async function cancelTests(): Promise<void> {
   if (testRun?.running) await setSession({ testRun: { ...testRun, cancelled: true } });
 }
 
+/** The username a test answers with (see answerTestAuth): the first session. */
+function testUsername(p: ProxyProfile): string {
+  try {
+    return renderUsername(p.usernameTemplate, {
+      session: usesSession(p.usernameTemplate) ? p.sessionStart : null,
+      country: p.country,
+      city: p.city,
+    });
+  } catch {
+    return "";
+  }
+}
+
 async function testOne(p: ProxyProfile): Promise<void> {
   // Make Chrome ask for this proxy's login again; the previous test may have
   // used the same gateway with another username.
@@ -82,7 +98,20 @@ async function testOne(p: ProxyProfile): Promise<void> {
       await setSession({ testAuthTries: 0 });
       res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
     }
-    if (res.status === 407) throw new Error("The proxy refused the login (407)");
+    if (res.status === 407) {
+      // Ask the server to log in with the same username the test used.
+      const r = await recheckLogin(p.id, testUsername(p)).catch(() => null);
+      const verdict = recheckVerdict(r);
+      if (verdict === "browser") {
+        // The proxy and login work; only the browser was refused. The server recorded its
+        // own (good) check, so this failure isn't counted.
+        await log({ level: "warn", event: "test_browser_407", ...who(p), detail: `browser got 407, the server logged in with the same login` });
+        void loadAll(true).catch(() => {});
+        return;
+      }
+      if (verdict === "proxy" && r) throw new Error(refusedText(r));
+      throw new Error("The proxy refused the login (407)");
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = (await res.json()) as { ip?: unknown };
     if (typeof body.ip !== "string") throw new Error("No IP in answer");

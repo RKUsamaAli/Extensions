@@ -14,7 +14,7 @@ function setup(answer = { ok: true, ms: 120, ip: '203.0.113.7' }) {
     });
     const ali = addUser(s, 'ali', { ents: { proxydeck: {} } });
     const bob = addUser(s, 'bob', { ents: { proxydeck: {} } });
-    const px = mkProxy(s, ali, { name: 'Spain', scheme: 'http', host: 'p.webshare.io', port: 80, usernameTemplate: 'user-ES-{session}', password: 'pw', sessionStart: 1, sessionEnd: 500 });
+    const px = mkProxy(s, ali, { name: 'Spain', scheme: 'http', host: 'proxy.example.com', port: 80, usernameTemplate: 'user-ES-{session}', password: 'pw', sessionStart: 1, sessionEnd: 500 });
     return { s, ali, bob, px, calls };
 }
 
@@ -24,7 +24,7 @@ test('the server checks the exact login the browser used, records it and logs wh
     assert.equal(r.ok, true);
     assert.equal(r.username, 'user-ES-337');
     assert.equal(r.cached, false);
-    assert.deepEqual(calls[0], { scheme: 'http', host: 'p.webshare.io', port: 80, username: 'user-ES-337', password: 'pw' });
+    assert.deepEqual(calls[0], { scheme: 'http', host: 'proxy.example.com', port: 80, username: 'user-ES-337', password: 'pw' });
 
     const rows = s.proxies.stats({ ownerId: ali.id }, { proxyId: px.id })[px.id].results;
     assert.equal(rows.length, 1);
