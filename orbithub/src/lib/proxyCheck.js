@@ -187,4 +187,17 @@ async function checkProxy(p, { timeoutMs = DEFAULT_TIMEOUT_MS, target = DEFAULT_
     }
 }
 
-module.exports = { checkProxy, renderUsername, DEFAULT_TARGET };
+/**
+ * 4 hex characters of FNV-1a of the password, the same as the extensions' login trace
+ * (core/trace.ts passwordTag): shows whether both use the same password without logging it.
+ */
+function passwordTag(password) {
+    let h = 0x811c9dc5;
+    for (const ch of Buffer.from(String(password ?? ''), 'utf8')) {
+        h ^= ch;
+        h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return ((h ^ (h >>> 16)) & 0xffff).toString(16).padStart(4, '0');
+}
+
+module.exports = { checkProxy, renderUsername, passwordTag, DEFAULT_TARGET };

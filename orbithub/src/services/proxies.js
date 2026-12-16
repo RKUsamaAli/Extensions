@@ -8,7 +8,7 @@ const { E } = require('../lib/errors');
 const { str, clampInt } = require('../lib/util');
 const { scopeSql, createdSql, assertCanTouch, ownerForCreate, ownerForUpdate } = require('./ownership');
 const { scoreOf, scoreBand, SCORE_WINDOW } = require('../lib/score');
-const { checkProxy: defaultCheckProxy, renderUsername } = require('../lib/proxyCheck');
+const { checkProxy: defaultCheckProxy, renderUsername, passwordTag } = require('../lib/proxyCheck');
 
 const SCHEMES = ['http', 'https', 'socks4', 'socks5'];
 const MAX_BULK = 1000;
@@ -542,6 +542,87 @@ function createProxies({ db, clock, cipher, users, ipReputation = null, checkPro
         return results;
     }
 
+    /**
+     * A browser got 407 from this proxy even after asking for the login again. The server
+     * checks the same proxy with the same username: if it works here, the login is right and
+     * the browser's failure was a browser problem (Chrome's saved proxy login), so the
+     * extension doesn't count it. The username must fit the proxy's template (only the
+     * session number may vary), so this can't be used to try other logins.
+     * -> { ok, ms?, ip?, error?, username, t, cached }
+     */
+    const recheckCache = new Map();
+    const RECHECK_EVERY_MS = 60_000;
+    const escapeRx = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    function usernameFits(r, username) {
+        const tpl = r.username_template || '';
+        let rx = '';
+        let last = 0;
+        const sessions = [];
+        for (const m of tpl.matchAll(/\{([a-z]+)\}/g)) {
+            rx += escapeRx(tpl.slice(last, m.index));
+            if (m[1] === 'session') {
+                rx += '(\\d{1,9})';
+                sessions.push(true);
+            } else if (m[1] === 'country' || m[1] === 'city') {
+                rx += escapeRx(String(r[m[1]] || '').trim());
+            } else {
+                return false;
+            }
+            last = m.index + m[0].length;
+        }
+        rx += escapeRx(tpl.slice(last));
+        const found = new RegExp(`^${rx}$`).exec(username);
+        if (!found) return false;
+        const lo = Math.min(r.session_start, r.session_end), hi = Math.max(r.session_start, r.session_end);
+        return found.slice(1).every((n) => Number(n) >= lo && Number(n) <= hi);
+    }
+
+    async function recheck(actor, id, { username } = {}) {
+        const r = usable(actor, [id])[0];
+        if (!r) throw E.notFound('Proxy not found.');
+        let user;
+        if (username !== undefined && username !== null && username !== '') {
+            user = str(username, 300);
+            if (!usernameFits(r, user)) throw E.validation({ username: "This username doesn't belong to this proxy." });
+        } else {
+            try {
+                user = r.username_template ? renderUsername(r.username_template, { session: Math.min(r.session_start, r.session_end), country: r.country, city: r.city }) : '';
+            } catch (err) {
+                throw E.validation({ username: String(err.message || err) });
+            }
+        }
+        const key = `${actor.id}|${r.id}|${user}`;
+        const now = clock.now();
+        for (const [k, v] of recheckCache) if (now - v.t > RECHECK_EVERY_MS) recheckCache.delete(k);
+        const hit = recheckCache.get(key);
+        if (hit) return { ...hit, cached: true };
+
+        const password = cipher.decrypt(r.password_enc) ?? '';
+        const pw = `password ${password.length} chars #${passwordTag(password)}`;
+        let res;
+        try {
+            res = await checkProxy({ scheme: r.scheme, host: r.host, port: r.port, username: user, password });
+        } catch (err) {
+            res = { ok: false, error: String((err && err.message) || err) };
+        }
+        const out = { ok: !!res.ok, ms: res.ms, ip: res.ip, error: res.error, username: user, t: clock.now() };
+        recheckCache.set(key, out);
+        addChecks(actor, [{ proxyId: r.id, t: out.t, ok: out.ok, ms: out.ms, ip: out.ip, error: out.error }], { fromServer: true });
+        addLogs(actor, [
+            {
+                level: out.ok ? 'info' : 'warn',
+                event: 'browser_407_recheck',
+                profile: r.name,
+                profileId: r.id,
+                detail: out.ok
+                    ? `browser got 407 as ${user}; the server's check with the same login (${pw}) worked (${out.ip}, ${out.ms} ms), so the browser failure is not counted`
+                    : `browser got 407 as ${user}; the server's check (${pw}) failed too: ${out.error}`
+            }
+        ]);
+        return { ...out, cached: false };
+    }
+
     // --------------------------------------------------------------- logs ----
     function addLogs(actor, items) {
         if (!Array.isArray(items)) throw E.badRequest('items must be an array');
@@ -593,7 +674,7 @@ function createProxies({ db, clock, cipher, users, ipReputation = null, checkPro
         return db.prepare('DELETE FROM rs_logs WHERE owner_id = ?').run(actor.id).changes;
     }
 
-    return { setShares, shareMany, countsByUser, list, page, get, create, bulkCreate, previewBulk, update, remove, count, addChecks, stats, ipInfoFor, bulkAction, serverCheck, addLogs, listLogs, clearLogs };
+    return { setShares, shareMany, countsByUser, list, page, get, create, bulkCreate, previewBulk, update, remove, count, addChecks, stats, ipInfoFor, bulkAction, serverCheck, recheck, addLogs, listLogs, clearLogs };
 }
 
 module.exports = { createProxies, normalizeProxy, SCHEMES };

@@ -4,8 +4,7 @@ import { testIdFromUrl } from "../core/pac";
 import { scoreOf, byBestScore } from "../core/score";
 import type { ProxyProfile } from "../core/types";
 import { nextSession, renderUsername, usesSession } from "../core/username";
-import { MAX_AUTH_FAILURES } from "../shared/config";
-import { LoginChallenges, within } from "../core/auth";
+import { LOGIN_TRIES_PER_REQUEST, LoginChallenges, refusedStatus, within, WRONG_LOGIN_AFTER_MS } from "../core/auth";
 import type { MenuReply, Message, PageMessage, Reply, Settings, SupportInfo } from "../shared/messages";
 import {
   activeProfile,
@@ -27,6 +26,7 @@ import {
   clearLogsRemote,
   isSignedIn,
   loadAll,
+  recheckLogin,
   login,
   logout,
   onSignedOut,
@@ -36,6 +36,8 @@ import {
 } from "./sync";
 import { cancelTests, runTests } from "./tester";
 import { checkExitIp, LoginRefused } from "./ipcheck";
+import { trace, traceChallenge, traceDone } from "./trace";
+import { recheckVerdict, refusedText, type RecheckResult } from "../core/recheck";
 import { checkErrorText, deviceOnline, isConnectionError } from "../core/netcheck";
 import { isDirectUrl, recentlyOk, SITE_ERROR_GRACE_MS } from "../core/health";
 import { syncFloatingButton } from "./fab";
@@ -68,10 +70,25 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
 safeListen("webRequest.onAuthRequired", () =>
   chrome.webRequest.onAuthRequired.addListener(
     (details, callback) => {
-      void answerAuth(details).then((resp) => callback?.(resp));
+      void answerAuth(details).then((resp) => {
+        callback?.(resp);
+        if (details.isProxy) traceChallenge(details, resp);
+      });
     },
     { urls: ["<all_urls>"] },
     ["asyncBlocking"],
+  ), missingListener);
+
+// Login trace: every request (any type) that ends with 407 or a proxy error.
+safeListen("webRequest.onCompleted", () =>
+  chrome.webRequest.onCompleted.addListener(
+    (details) => { if (details.statusCode === 407) traceDone(details); },
+    { urls: ["<all_urls>"] },
+  ), missingListener);
+safeListen("webRequest.onErrorOccurred", () =>
+  chrome.webRequest.onErrorOccurred.addListener(
+    (details) => traceDone(details),
+    { urls: ["<all_urls>"] },
   ), missingListener);
 
 safeListen("webRequest.onErrorOccurred", () =>
@@ -156,31 +173,71 @@ async function answerAuth(
   }
 
   const session = await getSession();
-  // Only a second challenge for the SAME request means the login was refused; several
-  // requests asking at once is normal and must not switch the proxy off.
-  const refused = challenges.refused(details.requestId);
-  const failures = refused ? session.authFailures + 1 : session.authFailures;
-  if (refused) await setSession({ authFailures: failures });
-  if (failures >= MAX_AUTH_FAILURES) {
-    await log({ level: "error", event: "auth_fail", ...who(profile) });
-    await recordResult(profile.id, { t: Date.now(), ok: false, error: "Login failed", source: "use" });
-    await turnOff("auth_failed", "Wrong username or password");
-    return { cancel: true };
-  }
+  // A second challenge for the SAME request means the proxy refused the login. Several
+  // requests asking at once is normal. A refusal is often brief (busy proxy), so answer the
+  // same request once more, then let only that request fail; never turn the proxy off.
+  const n = challenges.attempt(details.requestId);
+  let username: string;
   try {
-    const username = renderUsername(profile.usernameTemplate, {
+    username = renderUsername(profile.usernameTemplate, {
       session: session.sessionId,
       country: profile.country,
       city: profile.city,
     });
-    if (refused) {
-      await log({ level: "warn", event: "auth_refused", ...who(profile), detail: `the proxy refused user ${username} (${failures}/${MAX_AUTH_FAILURES})` });
-    }
-    return { authCredentials: { username, password: profile.password } };
   } catch (err) {
     await turnOff("error", errorText(err));
     return { cancel: true };
   }
+  if (n > 1) await noteRefused(profile, username, n);
+  if (n > LOGIN_TRIES_PER_REQUEST) return { cancel: true };
+  return { authCredentials: { username, password: profile.password } };
+}
+
+let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** The proxy refused the login for a request: show it (soft, a page that loads turns it
+ * green), log the first one of a run, and check again in 5 s. The check every minute keeps
+ * trying while it lasts. */
+async function noteRefused(profile: ProxyProfile, username: string, n: number): Promise<void> {
+  const s = await getSession();
+  const now = Date.now();
+  const since = s.authTroubleSince ?? now;
+  const failures = s.authFailures + 1;
+  await setSession({
+    authFailures: failures,
+    authTroubleSince: since,
+    ...(s.status === "connected" || s.status === "connecting" || (s.status === "error" && s.softError)
+      ? { status: "error" as const, softError: true, statusDetail: refusedStatus(since, now, false) }
+      : {}),
+  });
+  if (failures === 1 || failures % 20 === 0) {
+    await log({ level: "warn", event: "auth_refused", ...who(profile), detail: `the proxy refused user ${username} (request asked ${n}x; ${failures} refusals since ${new Date(since).toLocaleTimeString()}) · retrying, the proxy stays on` });
+  }
+  await updateBadge();
+  if (!recoveryTimer) {
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null;
+      void runIpCheck();
+    }, 5_000);
+  }
+}
+
+/** The username the browser answers with for this proxy and session, or "" if it can't be made. */
+function usernameFor(profile: ProxyProfile, sessionId: number | null): string {
+  try {
+    return renderUsername(profile.usernameTemplate, { session: sessionId, country: profile.country, city: profile.city });
+  } catch {
+    return "";
+  }
+}
+
+/** The server checks the proxy with the same username after the browser got 407.
+ * The server records its check and a log line; reload so they show here. */
+async function serverRecheck(profile: ProxyProfile, username: string): Promise<RecheckResult | null> {
+  if (!username) return null;
+  const r = await recheckLogin(profile.id, username);
+  if (r) void loadAll(true).catch(() => {});
+  return r;
 }
 
 async function answerTestAuth(id: string): Promise<chrome.webRequest.BlockingResponse> {
@@ -208,8 +265,10 @@ async function answerTestAuth(id: string): Promise<chrome.webRequest.BlockingRes
  * turn a soft error (failed IP check, one site's error) back to connected.
  */
 async function onPageLoaded(details: chrome.webRequest.WebResponseCacheDetails): Promise<void> {
+  // A 407 page is the proxy refusing the login, not a page that loaded through it.
+  if (details.statusCode === 407) return;
   const s = await getSession();
-  if (s.authFailures !== 0) await setSession({ authFailures: 0 });
+  if (s.authFailures !== 0) await setSession({ authFailures: 0, authTroubleSince: null });
   if (details.tabId < 0 || details.fromCache) return;
   const { enabled } = await getLocal();
   if (!enabled || isDirectUrl(details.url, await directHosts(), await onlyHosts())) return;
@@ -294,7 +353,7 @@ async function turnOn(): Promise<void> {
   await prepareSession(profile);
   await setLocal({ enabled: true, activeProfileId: profile.id });
   await markUsed(profile.id);
-  await setSession({ status: "connecting", statusDetail: "", authFailures: 0 });
+  await setSession({ status: "connecting", statusDetail: "", authFailures: 0, authTroubleSince: null });
   await updateBadge();
 
   if (profile.scheme.startsWith("socks") && profile.password) {
@@ -342,7 +401,7 @@ async function newSession(): Promise<void> {
   }
   const { sessionId, exitIp } = await getSession();
   const next = nextSession(sessionId, profile.sessionStart, profile.sessionEnd);
-  await setSession({ sessionId: next, authFailures: 0, status: "connecting" });
+  await setSession({ sessionId: next, authFailures: 0, authTroubleSince: null, status: "connecting" });
   await applyProxy(profile);
   await log({ level: "info", event: "new_session", ...who(profile), detail: `session ${next}` });
   await runIpCheck();
@@ -369,9 +428,11 @@ async function runIpCheck(): Promise<void> {
         return checkExitIp();
       }
       const p = await activeProfile();
-      await log({ level: "info", event: "ip_check_retry", ...who(p), detail: "407 · asking for the login again" });
+      await log({ level: "info", event: "ip_check_retry", ...who(p), detail: "407 · asking for the login again in 2 s" });
       if (p) await forgetProxyLogin(p).catch(() => {});
       challenges.clear();
+      // A busy proxy refuses for a moment: give it time before the second try.
+      await new Promise((r) => setTimeout(r, 2_000));
       return checkExitIp();
     });
     await setSession({
@@ -380,7 +441,7 @@ async function runIpCheck(): Promise<void> {
       exitIp: ip,
       latencyMs,
       checkedAt: Date.now(),
-      authFailures: 0,
+      authFailures: 0, authTroubleSince: null,
     });
     const p = await activeProfile();
     await log({ level: "info", event: "ip_check", ...who(p), detail: `${ip} · ${formatDuration(latencyMs)}` });
@@ -390,13 +451,33 @@ async function runIpCheck(): Promise<void> {
     const p = await activeProfile();
     await log({ level: "warn", event: "ip_check_failed", ...who(p), detail: errorText(err) });
     // turnOff may already have set auth_failed (or off) during the check.
+    // Still 407 after asking for the login again: ask the server to log in with the same
+    // username. If it gets in, the proxy and login are fine and only this browser was refused.
+    const recheck = err instanceof LoginRefused && p && status !== "auth_failed" && status !== "off"
+      ? await serverRecheck(p, usernameFor(p, (await getSession()).sessionId))
+      : null;
+    const verdict = recheckVerdict(recheck);
     if (status === "auth_failed" || status === "off" || !(await getLocal()).enabled) {
       // keep it
+    } else if (verdict === "browser" && p) {
+      // Not counted against the proxy. Forget the browser's login and set the proxy again;
+      // the check every minute confirms it.
+      await setSession({ status: "error", softError: true, statusDetail: "The browser's login failed, the proxy works (checked by the server) · trying again", exitIp: null, latencyMs: null, authFailures: 0, authTroubleSince: null });
+      challenges.clear();
+      await applyProxy(p).catch(() => {});
+    } else if (verdict === "proxy" && recheck && p) {
+      // Both refused. Keep the proxy on (going direct would show the real IP) and keep
+      // retrying every minute: a busy proxy recovers, a fixed password comes from the server.
+      const now = Date.now();
+      const since = (await getSession()).authTroubleSince ?? now;
+      const long = now - since >= WRONG_LOGIN_AFTER_MS;
+      await setSession({ status: "error", softError: true, authTroubleSince: since, exitIp: null, latencyMs: null, statusDetail: long ? refusedStatus(since, now, true) : `${refusedText(recheck)} · retrying` });
+      await recordResult(p.id, { t: Date.now(), ok: false, error: refusedText(recheck), source: "use" });
     } else if (isConnectionError(errorText(err)) && !(await deviceOnline((await getLocal()).apiBase, { onLine: navigator.onLine }))) {
       // This device has no internet right now: not the proxy's fault, so it doesn't count
       // against its score. The check every minute turns it green once the network is back.
       await setSession({ status: "error", softError: true, statusDetail: "No internet connection", exitIp: null, latencyMs: null });
-    } else if (recentlyOk(lastOkAt, Date.now())) {
+    } else if (!(err instanceof LoginRefused) && recentlyOk(lastOkAt, Date.now())) {
       // Pages load through the proxy, only the IP services didn't answer: it works.
       await setSession({ status: "connected", statusDetail: "Couldn't check the IP · pages are loading", exitIp: null, latencyMs: null });
     } else {
