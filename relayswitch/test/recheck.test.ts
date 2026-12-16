@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  authFailAction,
-  BROWSER_ONLY_RETRY_MS,
   browserOnlyText,
   recheckVerdict,
   refusedText,
@@ -34,20 +32,5 @@ describe("texts", () => {
     const t = browserOnlyText({ ok: true, ip: "1.2.3.4", ms: 99, username: "user-5" });
     expect(t).toContain("user-5");
     expect(t).toContain("1.2.3.4, 99 ms");
-  });
-});
-
-describe("authFailAction", () => {
-  const now = 1_000_000_000;
-  it("retries the first time the server gets in", () => {
-    expect(authFailAction("browser", null, now)).toBe("retry");
-    expect(authFailAction("browser", now - BROWSER_ONLY_RETRY_MS - 1, now)).toBe("retry");
-  });
-  it("gives up as a browser problem after a recent retry", () => {
-    expect(authFailAction("browser", now - 60_000, now)).toBe("off_browser");
-  });
-  it("turns off as a wrong login when the server fails or can't be asked", () => {
-    expect(authFailAction("proxy", null, now)).toBe("off_login");
-    expect(authFailAction("unknown", null, now)).toBe("off_login");
   });
 });

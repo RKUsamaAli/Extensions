@@ -1,7 +1,6 @@
 export const IP_CHECK_URL = "https://api.ipify.org?format=json";
 /** Per IP service; checkExitIp tries up to three. */
 export const IP_CHECK_TIMEOUT_MS = 7_000;
-export const MAX_AUTH_FAILURES = 3;
 export const LOG_LIMIT = 2000;
 export const TEST_URL = "http://api.ipify.org/?format=json";
 export const BYPASS_LIST = [

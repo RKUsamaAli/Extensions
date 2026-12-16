@@ -39,21 +39,3 @@ export function browserOnlyText(r: RecheckResult): string {
   const where = [r.ip, typeof r.ms === "number" ? `${r.ms} ms` : ""].filter(Boolean).join(", ");
   return `browser got 407 as ${r.username}; the server's check with the same login worked${where ? ` (${where})` : ""}, so it isn't counted`;
 }
-
-/** How long a "browser only" answer lets the extension retry before it gives up. */
-export const BROWSER_ONLY_RETRY_MS = 10 * 60_000;
-
-export type AuthFailAction =
-  /** Server got in: forget the login, start again, don't turn off. */
-  | "retry"
-  /** Server got in, but we already retried a moment ago: turn off, it's this browser. */
-  | "off_browser"
-  /** Server refused too, or couldn't be asked: turn off as a wrong login. */
-  | "off_login";
-
-/** What to do after the browser was refused MAX_AUTH_FAILURES times in a row. */
-export function authFailAction(verdict: RecheckVerdict, lastBrowserOnlyAt: number | null, now: number): AuthFailAction {
-  if (verdict !== "browser") return "off_login";
-  if (lastBrowserOnlyAt !== null && now - lastBrowserOnlyAt < BROWSER_ONLY_RETRY_MS) return "off_browser";
-  return "retry";
-}
