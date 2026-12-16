@@ -34,3 +34,31 @@ test('answers are gzipped when the client accepts it', async () => {
         await close();
     }
 });
+
+test('the extension gets scores with the proxies, and only "unchanged" when nothing changed', async () => {
+    const s = makeServices();
+    const ali = addUser(s, 'ali', { ents: { proxydeck: {} } });
+    const boss = addUser(s, 'boss2', { role: 'admin' });
+    const px = s.proxies.create(boss, { name: 'Spain', scheme: 'http', host: 'proxy.example.com', port: 80, usernameTemplate: 'u', password: 'pw', ownerId: ali.id });
+    const { call, close } = await startApp(s);
+    try {
+        const X = (await call('POST', '/api/v1/auth/login', { body: { username: 'ali', password: 'password-123', client: extClient('proxydeck') } })).json.accessToken;
+        const get = (q) => call('GET', '/api/v1/proxydeck/proxies' + q, { token: X, headers: { 'x-client': 'proxydeck/9.9.9' } });
+        // Old clients (no scores=1) get the plain list.
+        assert.deepEqual(Object.keys((await get('')).json), ['items']);
+        const first = (await get('?scores=1')).json;
+        assert.equal(first.items.length, 1);
+        assert.deepEqual(first.scores, { [px.id]: { v: null } });
+        assert.ok(first.version);
+        const same = (await get('?scores=1&v=' + first.version)).json;
+        assert.deepEqual(same, { unchanged: true, version: first.version });
+        // A new check changes the score, so the list is sent again.
+        s.proxies.addChecks(ali, [{ proxyId: px.id, t: s.clock.now(), ok: true, ms: 200, ip: '203.0.113.7', source: 'use' }]);
+        const after = (await get('?scores=1&v=' + first.version)).json;
+        assert.equal(after.unchanged, undefined);
+        assert.equal(after.scores[px.id].v, 100);
+        assert.notEqual(after.version, first.version);
+    } finally {
+        await close();
+    }
+});

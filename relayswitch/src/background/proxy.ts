@@ -2,7 +2,7 @@ import type { ProxyProfile } from "../core/types";
 import { BYPASS_LIST } from "../shared/config";
 import { callApi } from "../shared/api";
 import { apiHost } from "../core/hubdata";
-import { getLocal, getSession } from "../shared/storage";
+import { getLocal, getSession, setSession } from "../shared/storage";
 import { BROWSER_BYPASS, bypassRules } from "../core/bypass";
 import { buildOnlyPac, pacTarget } from "../core/pac";
 import { trace } from "./trace";
@@ -23,9 +23,20 @@ export function clearProxySettings(): Promise<void> {
   return callApi("proxy.settings.clear", (cb) => chrome.proxy.settings.clear({ scope: "regular" }, () => cb()));
 }
 
+/** Who controls the proxy setting, kept up to date by the browser's change event, so a
+ * connect doesn't have to ask each time. */
+let knownControl: string | null = null;
+try {
+  chrome.proxy?.settings?.onChange?.addListener((d) => {
+    knownControl = d.levelOfControl ?? null;
+  });
+} catch {
+  // no change event in this browser: ask each time
+}
+
 /** Null when we may control the proxy, else a reason to show the user. */
 export async function controlProblem(): Promise<string | null> {
-  const { levelOfControl } = await getProxySettings();
+  const levelOfControl = knownControl ?? (knownControl = (await getProxySettings()).levelOfControl);
   if (levelOfControl === "controlled_by_other_extensions") {
     return "Another extension controls the proxy";
   }
@@ -44,7 +55,7 @@ export async function controlProblem(): Promise<string | null> {
  * this API (or one that doesn't answer) just skips it. */
 export async function forgetProxyLogin(profile: ProxyProfile): Promise<void> {
   // Chrome's saved login for this proxy is unknown now (a test may answer with another one).
-  appliedLogin.delete(`${profile.host}:${profile.port}`);
+  await setApplied(`${profile.host}:${profile.port}`, null);
   if (!chrome.browsingData?.remove) return;
   const origins = [`http://${profile.host}`, `https://${profile.host}`];
   const ok = await callApi("browsingData.remove", (cb) => chrome.browsingData.remove({ origins }, { cookies: true }, () => cb()), 4000).then(
@@ -66,8 +77,14 @@ export async function onlyHosts(): Promise<string[]> {
   return (await getSession()).proxyOnly ?? [];
 }
 
-/** The login Chrome has saved per proxy (host:port), as far as this worker knows. */
-const appliedLogin = new Map<string, string>();
+/** Remembers (or forgets, with null) the login Chrome has saved for a proxy host:port. */
+async function setApplied(key: string, login: string | null): Promise<void> {
+  const { appliedLogins } = await getSession();
+  const next = { ...appliedLogins };
+  if (login === null) delete next[key];
+  else next[key] = login;
+  await setSession({ appliedLogins: next });
+}
 
 function loginKey(profile: ProxyProfile, sessionId: number | null): string {
   let user: string;
@@ -80,15 +97,17 @@ function loginKey(profile: ProxyProfile, sessionId: number | null): string {
 }
 
 export async function applyProxy(profile: ProxyProfile): Promise<void> {
-  await clearProxySettings();
+  // No clear before the set: the new setting replaces the old one, and a clear in between
+  // sent pages DIRECT (real IP) for a moment and cost an extra call.
   // Clearing the saved login closes Chrome's open connections and costs an extra login round
   // trip on the next page. Only needed when the login changed (another session number, a new
   // password); a static proxy keeps its login and its warm connections.
   const key = `${profile.host}:${profile.port}`;
-  const login = loginKey(profile, (await getSession()).sessionId);
-  if (appliedLogin.get(key) !== login) {
+  const { sessionId, appliedLogins } = await getSession();
+  const login = loginKey(profile, sessionId);
+  if (appliedLogins[key] !== login) {
     await forgetProxyLogin(profile);
-    appliedLogin.set(key, login);
+    void setApplied(key, login).catch(() => {});
   }
   const only = await onlyHosts();
   const version = chrome.runtime.getManifest().version;

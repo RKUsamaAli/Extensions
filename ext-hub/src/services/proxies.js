@@ -478,7 +478,20 @@ function createProxies({ db, clock, cipher, users, ipReputation = null, checkPro
         return db.prepare('DELETE FROM rs_logs WHERE owner_id = ?').run(actor.id).changes;
     }
 
-    return { list, page, get, create, bulkCreate, update, remove, count, addChecks, stats, ipInfoFor, bulkAction, serverCheck, recheck, addLogs, listLogs, clearLogs };
+
+    /** Score of each given proxy, worked out here so the extension never scores check
+     * history itself: { [id]: { v: 0..100 | null, s?: true when the latest check is old } }. */
+    function scoresFor(scope, ids) {
+        const checks = stats(scope);
+        const now = clock.now();
+        const out = {};
+        for (const id of ids) {
+            const sc = scoreOf((checks[id] && checks[id].results) || [], now);
+            out[id] = sc.stale ? { v: sc.value, s: true } : { v: sc.value };
+        }
+        return out;
+    }
+    return { list, scoresFor, page, get, create, bulkCreate, update, remove, count, addChecks, stats, ipInfoFor, bulkAction, serverCheck, recheck, addLogs, listLogs, clearLogs };
 }
 
 module.exports = { createProxies, normalizeProxy, SCHEMES };

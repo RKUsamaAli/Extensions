@@ -1,17 +1,19 @@
 import { displayName, ownerLabel } from "../core/profile";
 import { formatDuration } from "../core/format";
 import { testIdFromUrl } from "../core/pac";
-import { scoreOf, byBestScore } from "../core/score";
+import { byBestScore } from "../core/score";
 import type { ProxyProfile } from "../core/types";
 import { nextSession, renderUsername, usesSession } from "../core/username";
 import { LOGIN_TRIES_PER_REQUEST, LoginChallenges, refusedStatus, within, WRONG_LOGIN_AFTER_MS } from "../core/auth";
 import type { MenuReply, Message, PageMessage, Reply, Settings, SupportInfo } from "../shared/messages";
+import type { LoginState } from "../shared/storage";
 import {
   activeProfile,
   getLocal,
   getSession,
   getSessionKeys,
   loginState,
+  loginStateNow,
   log,
   markUsed,
   profiles as cachedProfiles,
@@ -72,6 +74,14 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
 safeListen("webRequest.onAuthRequired", () =>
   chrome.webRequest.onAuthRequired.addListener(
     (details, callback) => {
+      // Usually answered right here from memory, like a plain proxy switcher (well under
+      // 1 ms); only the first login after the worker started waits for storage.
+      const now = answerAuthNow(details);
+      if (now) {
+        callback?.(now);
+        if (details.isProxy) traceChallenge(details, now);
+        return;
+      }
       void answerAuth(details).then((resp) => {
         callback?.(resp);
         if (details.isProxy) traceChallenge(details, resp);
@@ -145,6 +155,8 @@ async function answerAuth(
   const testId = testIdFromUrl(details.url);
   if (testId) return answerTestAuth(testId);
 
+  const quick = answerAuthNow(details);
+  if (quick) return quick;
   let { enabled, profile, sessionId } = await loginState();
   // Browser just started: the proxy setting is still on from last time, but the proxies
   // (with their logins) come from the server a moment later. Wait for them (up to 10 s)
@@ -153,6 +165,20 @@ async function answerAuth(
     await within(loadAll(false, true), 10_000, undefined);
     ({ enabled, profile, sessionId } = await loginState());
   }
+  return answerWith(details, { enabled, profile, sessionId });
+}
+
+/** The answer from memory, or null when it needs to wait (storage not read yet, proxies
+ * still loading after a browser start, a Test all request). */
+function answerAuthNow(details: chrome.webRequest.WebAuthenticationChallengeDetails): chrome.webRequest.BlockingResponse | null {
+  if (!details.isProxy) return {};
+  if (testIdFromUrl(details.url)) return null;
+  const state = loginStateNow();
+  if (!state || (state.enabled && !state.profile)) return null;
+  return answerWith(details, state);
+}
+
+function answerWith(details: chrome.webRequest.WebAuthenticationChallengeDetails, { enabled, profile, sessionId }: LoginState): chrome.webRequest.BlockingResponse {
   if (!enabled || !profile) return { cancel: true };
   // While ProxyDeck is on, the browser uses only this one proxy, so the challenge is ours
   // even when the browser names the proxy differently (an IP instead of the host name).
@@ -173,7 +199,7 @@ async function answerAuth(
       city: profile.city,
     });
   } catch (err) {
-    await turnOff("error", errorText(err));
+    void turnOff("error", errorText(err)).catch(() => {});
     return { cancel: true };
   }
   // Answer first; the bookkeeping must not delay the login.
@@ -320,15 +346,18 @@ async function onRequestError(details: chrome.webRequest.WebResponseErrorDetails
 // ---- On / off ----
 
 async function turnOn(): Promise<void> {
+  // Independent checks, done together.
+  const control = controlProblem().then(
+    (problem) => ({ problem, err: null as unknown }),
+    (err: unknown) => ({ problem: null, err }),
+  );
   await requireSignedIn();
   await assertCanProxy();
   const profile = await activeProfile();
   if (!profile) throw new Error("Add a proxy in Options first");
 
-  let problem: string | null;
-  try {
-    problem = await controlProblem();
-  } catch (err) {
+  const { problem, err } = await control;
+  if (err) {
     if (isUnresponsive(err)) return markUnresponsive();
     throw err;
   }
@@ -339,11 +368,13 @@ async function turnOn(): Promise<void> {
     return;
   }
 
-  await prepareSession(profile);
-  await setLocal({ enabled: true, activeProfileId: profile.id });
-  await markUsed(profile.id);
-  await setSession({ status: "connecting", statusDetail: "", authFailures: 0, authTroubleSince: null });
-  await updateBadge();
+  // Memory is updated at once; the storage writes run alongside setting the proxy.
+  const saved = Promise.all([
+    setLocal({ enabled: true, activeProfileId: profile.id }),
+    markUsed(profile.id),
+    setSession({ ...(await sessionPatch(profile)), status: "connecting", statusDetail: "", authFailures: 0, authTroubleSince: null }),
+  ]);
+  void updateBadge().catch(() => {});
 
   if (profile.scheme.startsWith("socks") && profile.password) {
     await log({
@@ -356,6 +387,8 @@ async function turnOn(): Promise<void> {
 
   ipGen++;
   await applyProxy(profile);
+  // Memory already has the new state; a failed write only logs (the copy reloads from storage).
+  void saved.catch((err: unknown) => log({ level: "warn", event: "save_failed", detail: errorText(err) }).catch(() => {}));
   void log({ level: "info", event: "connect", ...who(profile) }).catch(() => {});
   // Pages can use the proxy now; don't make Connect wait for the IP check (often 0.5-2 s,
   // up to 7 s when an IP service is blocked). The popup shows its result when it's done.
@@ -376,15 +409,14 @@ async function turnOff(status: "off" | "auth_failed" | "error" = "off", detail =
   await updateBadge();
 }
 
-async function prepareSession(profile: ProxyProfile): Promise<void> {
-  if (!usesSession(profile.usernameTemplate)) {
-    await setSession({ sessionId: null });
-    return;
-  }
+/** The session number this proxy starts with. */
+async function sessionPatch(profile: ProxyProfile): Promise<{ sessionId?: number | null }> {
+  if (!usesSession(profile.usernameTemplate)) return { sessionId: null };
   const { sessionId } = await getSession();
   if (sessionId === null || sessionId < profile.sessionStart || sessionId > profile.sessionEnd) {
-    await setSession({ sessionId: profile.sessionStart });
+    return { sessionId: profile.sessionStart };
   }
+  return {};
 }
 
 async function newSession(): Promise<void> {
@@ -501,7 +533,7 @@ async function connectServer(): Promise<boolean> {
     return true;
   } catch (err) {
     if (!(err instanceof HubError && err.signsOut)) {
-      await setSession({ profiles: [], stats: {}, logs: [], loadedAt: null, authError: errorText(err) });
+      await setSession({ profiles: [], scores: {}, stats: {}, logs: [], loadedAt: null, listVersion: null, authError: errorText(err) });
     }
     return false;
   }
@@ -597,10 +629,10 @@ async function setActive(id: string): Promise<void> {
   const { enabled } = await getLocal();
   const profiles = await cachedProfiles();
   if (!profiles.some((p) => p.id === id)) throw new Error("Profile not found");
-  await setLocal({ activeProfileId: id });
-  await setSession({ sessionId: null });
-  await markUsed(id);
+  // Memory changes at once; turnOn doesn't wait for the storage writes.
+  const saved = Promise.all([setLocal({ activeProfileId: id }), setSession({ sessionId: null }), markUsed(id)]);
   if (enabled) await turnOn();
+  await saved;
 }
 
 // ---- Messages ----
@@ -614,11 +646,13 @@ async function assertNotTesting(type: string): Promise<void> {
   if (testRun?.running) throw new Error("Proxy test in progress. Wait for it or cancel it first.");
 }
 
+/** Scores come ready from the server (no check history is read or scored here). */
 async function scoreInfo(): Promise<{ scores: Record<string, number | null>; stale: string[] }> {
-  const { profiles, stats } = await getSessionKeys(["profiles", "stats"]);
-  const now = Date.now();
-  const all = profiles.map((p) => [p.id, scoreOf(stats[p.id]?.results ?? [], now)] as const);
-  return { scores: Object.fromEntries(all.map(([id, s]) => [id, s.value])), stale: all.filter(([, s]) => s.stale).map(([id]) => id) };
+  const { profiles, scores } = await getSessionKeys(["profiles", "scores"]);
+  return {
+    scores: Object.fromEntries(profiles.map((p) => [p.id, scores[p.id]?.v ?? null])),
+    stale: profiles.filter((p) => scores[p.id]?.s).map((p) => p.id),
+  };
 }
 
 /** Messages that work while signed out. */
@@ -693,18 +727,25 @@ async function handle(msg: Message): Promise<Reply> {
       }
       break;
   }
-  const { floatingButton, allUsers } = await getLocal();
+  // All from memory.
+  const [{ floatingButton, allUsers, lastUsed }, auth, state, list, scoreData, supportInfo] = await Promise.all([
+    getLocal(),
+    authInfo(),
+    runtimeState(),
+    cachedProfiles(),
+    scoreInfo(),
+    supportReply(),
+  ]);
   const settings: Settings = { floatingButton, allUsers };
-  const auth = await authInfo();
   return {
     ok: true,
-    state: await runtimeState(),
-    profiles: auth.signedIn ? await cachedProfiles() : [],
+    state,
+    profiles: auth.signedIn ? list : [],
     settings,
-    ...(auth.signedIn ? await scoreInfo() : { scores: {}, stale: [] }),
-    lastUsed: (await getLocal()).lastUsed,
+    ...(auth.signedIn ? scoreData : { scores: {}, stale: [] }),
+    lastUsed,
     check,
-    support: await supportReply(),
+    support: supportInfo,
     auth,
   };
 }

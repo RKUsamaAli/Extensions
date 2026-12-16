@@ -1,9 +1,17 @@
 'use strict';
 /** Signed-in data API: bootstrap, CitaMate, RelaySwitch, devices, dashboard. */
+const crypto = require('crypto');
 const express = require('express');
 const { E } = require('../../lib/errors');
 const { isExt, parseClientHeader } = require('../../lib/util');
 const { requireExt, scopeOf, panelOnly } = require('../middleware');
+
+/** The extension asks every minute with the version it has: when nothing changed it gets
+ * only { unchanged, version } (no proxies to send, parse and compare). */
+function versioned(body, have) {
+    const version = crypto.createHash('sha256').update(JSON.stringify(body)).digest('base64url').slice(0, 16);
+    return have === version ? { unchanged: true, version } : { ...body, version };
+}
 
 function dataRoutes(services) {
     const r = express.Router();
@@ -118,7 +126,9 @@ function dataRoutes(services) {
             return res.json(proxies.page(scopeOf(req), { q, filter, sort, limit, offset, idsOnly: ids === '1' }));
         }
         // The extension gets only switched-on proxies.
-        res.json({ items: proxies.list(scopeOf(req), { enabledOnly: req.auth.session.kind === 'extension' }) });
+        const list = proxies.list(scopeOf(req), { enabledOnly: req.auth.session.kind === 'extension' });
+        if (req.query.scores !== '1') return res.json({ items: list });
+        res.json(versioned({ items: list, scores: proxies.scoresFor(scopeOf(req), list.map((p) => p.id)) }, req.query.v));
     });
     rs.post('/proxies/actions', proxiesPanelOnly, (req, res) => {
         const b = req.body || {};
