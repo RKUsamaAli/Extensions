@@ -5,6 +5,7 @@ import { apiHost } from "../core/hubdata";
 import { getLocal, getSession } from "../shared/storage";
 import { BROWSER_BYPASS, bypassRules } from "../core/bypass";
 import { buildOnlyPac, pacTarget } from "../core/pac";
+import { trace } from "./trace";
 
 type ProxyValue = chrome.proxy.ProxyConfig;
 
@@ -42,9 +43,11 @@ export async function controlProblem(): Promise<string | null> {
 export async function forgetProxyLogin(profile: ProxyProfile): Promise<void> {
   if (!chrome.browsingData?.remove) return;
   const origins = [`http://${profile.host}`, `https://${profile.host}`];
-  await callApi("browsingData.remove", (cb) => chrome.browsingData.remove({ origins }, { cookies: true }, () => cb()), 4000).catch(
-    () => {},
+  const ok = await callApi("browsingData.remove", (cb) => chrome.browsingData.remove({ origins }, { cookies: true }, () => cb()), 4000).then(
+    () => true,
+    () => false,
   );
+  void trace(`browser's saved login for ${profile.host} ${ok ? "cleared" : "could not be cleared"}`, profile).catch(() => {});
 }
 
 /** Hosts that must never go through the user's proxy (the ext-hub server). */
@@ -63,8 +66,10 @@ export async function applyProxy(profile: ProxyProfile): Promise<void> {
   await clearProxySettings();
   await forgetProxyLogin(profile);
   const only = await onlyHosts();
+  const version = chrome.runtime.getManifest().version;
   if (only.length) {
     await setProxySettings({ mode: "pac_script", pacScript: { data: buildOnlyPac(pacTarget(profile), only, await directHosts()), mandatory: false } });
+    void trace(`proxy set: ${pacTarget(profile)} for ${only.length} site(s) only (PAC) · extension ${version}`, profile).catch(() => {});
     return;
   }
   await setProxySettings({
@@ -74,6 +79,7 @@ export async function applyProxy(profile: ProxyProfile): Promise<void> {
       bypassList: [...BYPASS_LIST, ...bypassRules(await directHosts())],
     },
   });
+  void trace(`proxy set: ${profile.scheme} ${profile.host}:${profile.port} for every site · extension ${version}`, profile).catch(() => {});
 }
 
 export async function clearProxy(): Promise<void> {

@@ -37,6 +37,7 @@ import {
 } from "./sync";
 import { cancelTests, runTests } from "./tester";
 import { checkExitIp, LoginRefused } from "./ipcheck";
+import { trace, traceChallenge, traceDone } from "./trace";
 import { authFailAction, recheckVerdict, refusedText, type RecheckResult } from "../core/recheck";
 import { checkErrorText, deviceOnline, isConnectionError } from "../core/netcheck";
 import { isDirectUrl, recentlyOk, SITE_ERROR_GRACE_MS } from "../core/health";
@@ -70,10 +71,25 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
 safeListen("webRequest.onAuthRequired", () =>
   chrome.webRequest.onAuthRequired.addListener(
     (details, callback) => {
-      void answerAuth(details).then((resp) => callback?.(resp));
+      void answerAuth(details).then((resp) => {
+        callback?.(resp);
+        if (details.isProxy) traceChallenge(details, resp);
+      });
     },
     { urls: ["<all_urls>"] },
     ["asyncBlocking"],
+  ), missingListener);
+
+// Login trace: every request (any type) that ends with 407 or a proxy error.
+safeListen("webRequest.onCompleted", () =>
+  chrome.webRequest.onCompleted.addListener(
+    (details) => { if (details.statusCode === 407) traceDone(details); },
+    { urls: ["<all_urls>"] },
+  ), missingListener);
+safeListen("webRequest.onErrorOccurred", () =>
+  chrome.webRequest.onErrorOccurred.addListener(
+    (details) => traceDone(details),
+    { urls: ["<all_urls>"] },
   ), missingListener);
 
 safeListen("webRequest.onErrorOccurred", () =>

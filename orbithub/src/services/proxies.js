@@ -8,7 +8,7 @@ const { E } = require('../lib/errors');
 const { str, clampInt } = require('../lib/util');
 const { scopeSql, createdSql, assertCanTouch, ownerForCreate, ownerForUpdate } = require('./ownership');
 const { scoreOf, scoreBand, SCORE_WINDOW } = require('../lib/score');
-const { checkProxy: defaultCheckProxy, renderUsername } = require('../lib/proxyCheck');
+const { checkProxy: defaultCheckProxy, renderUsername, passwordTag } = require('../lib/proxyCheck');
 
 const SCHEMES = ['http', 'https', 'socks4', 'socks5'];
 const MAX_BULK = 1000;
@@ -598,9 +598,11 @@ function createProxies({ db, clock, cipher, users, ipReputation = null, checkPro
         const hit = recheckCache.get(key);
         if (hit) return { ...hit, cached: true };
 
+        const password = cipher.decrypt(r.password_enc) ?? '';
+        const pw = `password ${password.length} chars #${passwordTag(password)}`;
         let res;
         try {
-            res = await checkProxy({ scheme: r.scheme, host: r.host, port: r.port, username: user, password: cipher.decrypt(r.password_enc) ?? '' });
+            res = await checkProxy({ scheme: r.scheme, host: r.host, port: r.port, username: user, password });
         } catch (err) {
             res = { ok: false, error: String((err && err.message) || err) };
         }
@@ -614,8 +616,8 @@ function createProxies({ db, clock, cipher, users, ipReputation = null, checkPro
                 profile: r.name,
                 profileId: r.id,
                 detail: out.ok
-                    ? `browser got 407 as ${user}; the server's check with the same login worked (${out.ip}, ${out.ms} ms), so the browser failure is not counted`
-                    : `browser got 407 as ${user}; the server's check failed too: ${out.error}`
+                    ? `browser got 407 as ${user}; the server's check with the same login (${pw}) worked (${out.ip}, ${out.ms} ms), so the browser failure is not counted`
+                    : `browser got 407 as ${user}; the server's check (${pw}) failed too: ${out.error}`
             }
         ]);
         return { ...out, cached: false };

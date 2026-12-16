@@ -31,7 +31,7 @@ test('the server checks the exact login the browser used, records it and logs wh
     assert.equal(rows[0].source, 'server');
     assert.equal(rows[0].ok, true);
     const log = s.proxies.listLogs({ ownerId: ali.id }).find((l) => l.event === 'browser_407_recheck');
-    assert.match(log.detail, /user-ES-337.*worked.*not counted/);
+    assert.match(log.detail, /user-ES-337.*password 2 chars #3206\) worked.*not counted/);
     assert.ok(!log.detail.includes('pw'), 'the password is never logged');
 });
 
