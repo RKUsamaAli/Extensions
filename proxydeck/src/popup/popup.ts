@@ -283,6 +283,25 @@ for (const id of ["manage", "addFirst"]) {
   });
 }
 
+// Connect answers as soon as the proxy is set; the IP check finishes a moment later.
+// Show its result (and any later status change) without a click.
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "session" || !["status", "statusDetail", "exitIp", "latencyMs"].some((k) => k in changes)) return;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    void send({ type: "getState", cached: true })
+      .then((r) => {
+        if (!r.ok) return;
+        lastScores = r.scores;
+        lastStale = new Set(r.stale ?? []);
+        renderAuth(r.auth);
+        render(r.state, r.profiles);
+      })
+      .catch(() => {});
+  }, 150);
+});
+
 // First paint from the cache (instant), then fresh data from the server.
 void run({ type: "getState", cached: true })
   .then(() => run({ type: "getState" }))

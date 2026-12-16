@@ -1,8 +1,17 @@
 import { hostIn } from "./bypass";
 // Pure helpers that decide whether the proxy is really working (unit-tested).
 
-/** Services that return the caller's IP; tried in order until one answers. */
+/** Services that return the caller's IP, asked all at once (first answer wins). Plain HTTP:
+ * through a proxy, HTTPS adds a TLS handshake (about 2 round trips) and the answer is only
+ * this browser's public IP. */
 export const IP_CHECK_URLS = [
+  "http://api.ipify.org/?format=json",
+  "http://icanhazip.com/",
+  "http://checkip.amazonaws.com/",
+] as const;
+
+/** Tried only when every HTTP service failed (a network that blocks plain HTTP). */
+export const IP_CHECK_URLS_TLS = [
   "https://api.ipify.org?format=json",
   "https://icanhazip.com/",
   "https://checkip.amazonaws.com/",

@@ -30,6 +30,8 @@ export interface Bootstrap {
   /** "all" or "only"; with "only", proxyOnly lists the sites that use the proxy. */
   proxyMode?: string;
   proxyOnly?: string[];
+  /** Admin setting: log every proxy login and 407 (debugging). */
+  loginTrace?: boolean;
   serverTime: number;
 }
 

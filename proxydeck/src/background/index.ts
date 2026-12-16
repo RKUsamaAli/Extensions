@@ -10,6 +10,8 @@ import {
   activeProfile,
   getLocal,
   getSession,
+  getSessionKeys,
+  loginState,
   log,
   markUsed,
   profiles as cachedProfiles,
@@ -36,7 +38,7 @@ import {
 } from "./sync";
 import { cancelTests, runTests } from "./tester";
 import { checkExitIp, LoginRefused } from "./ipcheck";
-import { trace, traceChallenge, traceDone } from "./trace";
+import { trace, traceChallenge } from "./trace";
 import { recheckVerdict, refusedText, type RecheckResult } from "../core/recheck";
 import { checkErrorText, deviceOnline, isConnectionError } from "../core/netcheck";
 import { isDirectUrl, recentlyOk, SITE_ERROR_GRACE_MS } from "../core/health";
@@ -77,18 +79,6 @@ safeListen("webRequest.onAuthRequired", () =>
     },
     { urls: ["<all_urls>"] },
     ["asyncBlocking"],
-  ), missingListener);
-
-// Login trace: every request (any type) that ends with 407 or a proxy error.
-safeListen("webRequest.onCompleted", () =>
-  chrome.webRequest.onCompleted.addListener(
-    (details) => { if (details.statusCode === 407) traceDone(details); },
-    { urls: ["<all_urls>"] },
-  ), missingListener);
-safeListen("webRequest.onErrorOccurred", () =>
-  chrome.webRequest.onErrorOccurred.addListener(
-    (details) => traceDone(details),
-    { urls: ["<all_urls>"] },
   ), missingListener);
 
 safeListen("webRequest.onErrorOccurred", () =>
@@ -155,24 +145,22 @@ async function answerAuth(
   const testId = testIdFromUrl(details.url);
   if (testId) return answerTestAuth(testId);
 
-  const { enabled } = await getLocal();
-  let profile = await activeProfile();
+  let { enabled, profile, sessionId } = await loginState();
   // Browser just started: the proxy setting is still on from last time, but the proxies
   // (with their logins) come from the server a moment later. Wait for them (up to 10 s)
   // instead of cancelling the login, which showed as 407 errors or a login pop-up.
   if (enabled && !profile) {
-    await within(loadAll(false), 10_000, undefined);
-    profile = await activeProfile();
+    await within(loadAll(false, true), 10_000, undefined);
+    ({ enabled, profile, sessionId } = await loginState());
   }
   if (!enabled || !profile) return { cancel: true };
   // While ProxyDeck is on, the browser uses only this one proxy, so the challenge is ours
   // even when the browser names the proxy differently (an IP instead of the host name).
   // Not answering here is what made the browser show its own login pop-up.
   if (details.challenger.host.toLowerCase() !== profile.host.toLowerCase()) {
-    await log({ level: "info", event: "auth_host", ...who(profile), detail: `challenge from ${details.challenger.host}:${details.challenger.port}` });
+    void log({ level: "info", event: "auth_host", ...who(profile), detail: `challenge from ${details.challenger.host}:${details.challenger.port}` }).catch(() => {});
   }
 
-  const session = await getSession();
   // A second challenge for the SAME request means the proxy refused the login. Several
   // requests asking at once is normal. A refusal is often brief (busy proxy), so answer the
   // same request once more, then let only that request fail; never turn the proxy off.
@@ -180,7 +168,7 @@ async function answerAuth(
   let username: string;
   try {
     username = renderUsername(profile.usernameTemplate, {
-      session: session.sessionId,
+      session: sessionId,
       country: profile.country,
       city: profile.city,
     });
@@ -188,7 +176,8 @@ async function answerAuth(
     await turnOff("error", errorText(err));
     return { cancel: true };
   }
-  if (n > 1) await noteRefused(profile, username, n);
+  // Answer first; the bookkeeping must not delay the login.
+  if (n > 1) void noteRefused(profile, username, n).catch(() => {});
   if (n > LOGIN_TRIES_PER_REQUEST) return { cancel: true };
   return { authCredentials: { username, password: profile.password } };
 }
@@ -236,7 +225,7 @@ function usernameFor(profile: ProxyProfile, sessionId: number | null): string {
 async function serverRecheck(profile: ProxyProfile, username: string): Promise<RecheckResult | null> {
   if (!username) return null;
   const r = await recheckLogin(profile.id, username);
-  if (r) void loadAll(true).catch(() => {});
+  if (r) void loadAll(true, true).catch(() => {});
   return r;
 }
 
@@ -365,12 +354,16 @@ async function turnOn(): Promise<void> {
     });
   }
 
+  ipGen++;
   await applyProxy(profile);
-  await log({ level: "info", event: "connect", ...who(profile) });
-  await runIpCheck();
+  void log({ level: "info", event: "connect", ...who(profile) }).catch(() => {});
+  // Pages can use the proxy now; don't make Connect wait for the IP check (often 0.5-2 s,
+  // up to 7 s when an IP service is blocked). The popup shows its result when it's done.
+  void runIpCheck().catch(() => {});
 }
 
 async function turnOff(status: "off" | "auth_failed" | "error" = "off", detail = ""): Promise<void> {
+  ipGen++;
   if (!(await getSession()).proxyUnresponsive) {
     await clearProxy().catch(async (err: unknown) => {
       if (!isUnresponsive(err)) throw err;
@@ -402,6 +395,7 @@ async function newSession(): Promise<void> {
   const { sessionId, exitIp } = await getSession();
   const next = nextSession(sessionId, profile.sessionStart, profile.sessionEnd);
   await setSession({ sessionId: next, authFailures: 0, authTroubleSince: null, status: "connecting" });
+  ipGen++;
   await applyProxy(profile);
   await log({ level: "info", event: "new_session", ...who(profile), detail: `session ${next}` });
   await runIpCheck();
@@ -412,9 +406,14 @@ async function newSession(): Promise<void> {
   }
 }
 
+/** Bumped on every connect, switch and disconnect: an IP check that started before is
+ * stale (Connect no longer waits for it) and must not show or record its result. */
+let ipGen = 0;
+
 async function runIpCheck(): Promise<void> {
   const { enabled } = await getLocal();
   if (!enabled) return;
+  const gen = ipGen;
   try {
     const { ip, latencyMs } = await checkExitIp().catch(async (err: unknown) => {
       // A single 407 is often a stale login Chrome kept for this proxy (another username on
@@ -435,6 +434,7 @@ async function runIpCheck(): Promise<void> {
       await new Promise((r) => setTimeout(r, 2_000));
       return checkExitIp();
     });
+    if (gen !== ipGen) return;
     await setSession({
       status: "connected",
       statusDetail: "",
@@ -447,6 +447,7 @@ async function runIpCheck(): Promise<void> {
     await log({ level: "info", event: "ip_check", ...who(p), detail: `${ip} · ${formatDuration(latencyMs)}` });
     if (p) await recordResult(p.id, { t: Date.now(), ok: true, ms: latencyMs, ip, source: "use" });
   } catch (err) {
+    if (gen !== ipGen) return;
     const { status, lastOkAt } = await getSession();
     const p = await activeProfile();
     await log({ level: "warn", event: "ip_check_failed", ...who(p), detail: errorText(err) });
@@ -464,7 +465,7 @@ async function runIpCheck(): Promise<void> {
       // the check every minute confirms it.
       await setSession({ status: "error", softError: true, statusDetail: "The browser's login failed, the proxy works (checked by the server) · trying again", exitIp: null, latencyMs: null, authFailures: 0, authTroubleSince: null });
       challenges.clear();
-      await applyProxy(p).catch(() => {});
+      await forgetProxyLogin(p).catch(() => {});
     } else if (verdict === "proxy" && recheck && p) {
       // Both refused. Keep the proxy on (going direct would show the real IP) and keep
       // retrying every minute: a busy proxy recovers, a fixed password comes from the server.
@@ -496,7 +497,7 @@ async function connectServer(): Promise<boolean> {
   if (!(await isSignedIn())) return false;
   try {
     await bootstrap();
-    await loadAll(true);
+    await loadAll(true, true);
     return true;
   } catch (err) {
     if (!(err instanceof HubError && err.signsOut)) {
@@ -524,7 +525,8 @@ function ensureReady(): Promise<void> {
   ensuring ??= (async () => {
     if (!support.canProxy || !(await isSignedIn())) return;
     const before = await getSession();
-    await loadAll(false).catch(() => {});
+    // Light: only the proxies. Logs and check history load when a page shows them.
+    await loadAll(false, true).catch(() => {});
     // Pick up admin changes to the sites that skip the proxy (every 5 minutes).
     if (!before.bootstrapAt || Date.now() - before.bootstrapAt > 5 * 60_000) {
       await bootstrap().catch(() => {});
@@ -613,7 +615,7 @@ async function assertNotTesting(type: string): Promise<void> {
 }
 
 async function scoreInfo(): Promise<{ scores: Record<string, number | null>; stale: string[] }> {
-  const { profiles, stats } = await getSession();
+  const { profiles, stats } = await getSessionKeys(["profiles", "stats"]);
   const now = Date.now();
   const all = profiles.map((p) => [p.id, scoreOf(stats[p.id]?.results ?? [], now)] as const);
   return { scores: Object.fromEntries(all.map(([id, s]) => [id, s.value])), stale: all.filter(([, s]) => s.stale).map(([id]) => id) };

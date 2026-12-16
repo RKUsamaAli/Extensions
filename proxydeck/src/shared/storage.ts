@@ -53,6 +53,8 @@ interface SessionData {
   bootstrapAt: number | null;
   /** Last time a page loaded through the proxy (proof that it works). */
   lastOkAt: number | null;
+  /** Admin setting: write login trace lines (off = no per-request listeners). */
+  loginTrace: boolean;
   /** Since when the proxy has been refusing the login (null = it isn't). */
   authTroubleSince: number | null;
 
@@ -113,6 +115,7 @@ const SESSION_DEFAULTS: SessionData = {
   proxyUnresponsive: false,
   softError: false,
   lastOkAt: null,
+  loginTrace: false,
   authTroubleSince: null,
   accessToken: null,
   accessExpiresAt: null,
@@ -133,7 +136,9 @@ export async function getLocal(): Promise<LocalData> {
 }
 
 export async function setLocal(patch: Partial<LocalData>): Promise<void> {
+  touched(patch);
   await callApi("storage.local.set", (cb) => chrome.storage.local.set(patch, () => cb()));
+  touched(patch);
 }
 
 /** Remembers that a proxy was just selected or turned on (shown as "used … ago"). */
@@ -165,22 +170,85 @@ const hasSessionStorage = () => {
   }
 };
 
-export async function getSession(): Promise<SessionData> {
-  if (!hasSessionStorage()) return { ...SESSION_DEFAULTS, ...memorySession };
+/** Big entries (logs, check history): read only where they are used. Reading them on every
+ * getSession made each proxy login answer read megabytes (115 ms instead of 6 ms). */
+const HEAVY_KEYS = ["logs", "pendingLogs", "stats", "ipInfo", "pendingChecks", "profiles"] as const;
+type HeavyKey = (typeof HEAVY_KEYS)[number];
+export type LightSession = Omit<SessionData, HeavyKey>;
+const LIGHT_DEFAULTS: LightSession = Object.fromEntries(
+  Object.entries(SESSION_DEFAULTS).filter(([k]) => !(HEAVY_KEYS as readonly string[]).includes(k)),
+) as LightSession;
+
+/** Everything except the big entries (see getSessionKeys). */
+export async function getSession(): Promise<LightSession> {
+  if (!hasSessionStorage()) return { ...LIGHT_DEFAULTS, ...pick(memorySession, Object.keys(LIGHT_DEFAULTS)) } as LightSession;
   const data = await callApi<Record<string, unknown>>("storage.session.get", (cb) =>
-    chrome.storage.session.get(SESSION_DEFAULTS as unknown as Record<string, unknown>, cb),
+    chrome.storage.session.get(LIGHT_DEFAULTS as unknown as Record<string, unknown>, cb),
   );
-  return { ...SESSION_DEFAULTS, ...(data ?? {}) } as SessionData;
+  return { ...LIGHT_DEFAULTS, ...(data ?? {}) } as LightSession;
+}
+
+/** Only the given entries. */
+export async function getSessionKeys<K extends keyof SessionData>(keys: readonly K[]): Promise<Pick<SessionData, K>> {
+  const defaults = Object.fromEntries(keys.map((k) => [k, SESSION_DEFAULTS[k]])) as Pick<SessionData, K>;
+  if (!hasSessionStorage()) return { ...defaults, ...pick(memorySession, keys as readonly string[]) } as Pick<SessionData, K>;
+  const data = await callApi<Record<string, unknown>>("storage.session.get", (cb) =>
+    chrome.storage.session.get(defaults as unknown as Record<string, unknown>, cb),
+  );
+  return { ...defaults, ...(data ?? {}) } as Pick<SessionData, K>;
+}
+
+function pick(o: object, keys: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(o).filter(([k]) => keys.includes(k)));
 }
 
 export async function setSession(patch: Partial<SessionData>): Promise<void> {
   // A new status is a hard one unless the caller says otherwise.
   if ("status" in patch && !("softError" in patch)) patch = { ...patch, softError: false };
+  touched(patch);
   if (!hasSessionStorage()) {
     Object.assign(memorySession, patch);
     return;
   }
   await callApi("storage.session.set", (cb) => chrome.storage.session.set(patch, () => cb()));
+  touched(patch);
+}
+
+// ---- what the proxy login answer needs, kept in memory ----
+
+export interface LoginState {
+  enabled: boolean;
+  profile: ProxyProfile | null;
+  sessionId: number | null;
+}
+const LOGIN_KEYS = new Set(["enabled", "activeProfileId", "profiles", "sessionId", "refreshToken"]);
+let loginCache: Promise<LoginState> | null = null;
+
+/** Dropped when one of its entries changes (before and after the write). */
+function touched(patch: object): void {
+  if (Object.keys(patch).some((k) => LOGIN_KEYS.has(k))) loginCache = null;
+}
+
+/** The proxy login answer reads this instead of storage: the login reaches the proxy in
+ * about 1 ms however much is stored (logs, check history). */
+export function loginState(): Promise<LoginState> {
+  loginCache ??= (async () => {
+    const [local, s] = await Promise.all([getLocal(), getSessionKeys(["profiles", "sessionId"])]);
+    const profile = s.profiles.find((p) => p.id === local.activeProfileId) ?? s.profiles[0] ?? null;
+    return { enabled: local.enabled, profile, sessionId: s.sessionId };
+  })();
+  const mine = loginCache;
+  mine.catch(() => {
+    if (loginCache === mine) loginCache = null;
+  });
+  return mine;
+}
+
+// Changes made outside these helpers (another extension page) drop it too.
+try {
+  chrome.storage.onChanged.addListener((changes) => touched(changes));
+} catch {
+  // no storage events here
 }
 
 /** Forget every piece of server data held by this browser. */
@@ -200,7 +268,7 @@ export async function clearServerData(): Promise<void> {
 }
 
 export async function profiles(): Promise<ProxyProfile[]> {
-  return (await getSession()).profiles;
+  return (await getSessionKeys(["profiles"])).profiles;
 }
 
 export async function activeProfile(): Promise<ProxyProfile | null> {
@@ -239,7 +307,7 @@ async function signedIn(): Promise<boolean> {
 export function recordResult(profileId: string, result: CheckResult): Promise<void> {
   return serial(async () => {
     if (!(await signedIn())) return;
-    const { stats, pendingChecks } = await getSession();
+    const { stats, pendingChecks } = await getSessionKeys(["stats", "pendingChecks"]);
     const entry = stats[profileId] ?? { results: [] };
     entry.results = [...entry.results, result].slice(-KEEP_RESULTS);
     stats[profileId] = entry;
@@ -250,23 +318,40 @@ export function recordResult(profileId: string, result: CheckResult): Promise<vo
 
 export function dropStats(profileId: string): Promise<void> {
   return serial(async () => {
-    const { stats, pendingChecks } = await getSession();
+    const { stats, pendingChecks } = await getSessionKeys(["stats", "pendingChecks"]);
     delete stats[profileId];
     await setSession({ stats, pendingChecks: pendingChecks.filter((c) => c.proxyId !== profileId) });
   });
 }
 
 export function clearLogsLocal(): Promise<void> {
+  logBuffer = [];
   return serial(() => setSession({ logs: [], pendingLogs: [] }));
 }
 
+// Log lines are written in batches: each write rewrites the whole stored log (up to 2000
+// lines), and a connect writes several lines at once, which made other storage reads wait.
+const LOG_BATCH_MS = 250;
+let logBuffer: LogEntry[] = [];
+let logBatch: Promise<void> | null = null;
+
+/** Adds a log line. Resolves once it is stored (with the other lines of its batch). */
 export function log(entry: Omit<LogEntry, "t">): Promise<void> {
+  logBuffer.push({ id: newClientId(), t: Date.now(), ...entry });
+  logBatch ??= new Promise<void>((resolve) => setTimeout(resolve, LOG_BATCH_MS)).then(() => {
+    logBatch = null;
+    return writeLogs();
+  });
+  return logBatch;
+}
+
+function writeLogs(): Promise<void> {
   return serial(async () => {
-    if (!(await signedIn())) return;
-    const { logs, pendingLogs } = await getSession();
-    const item: LogEntry = { id: newClientId(), t: Date.now(), ...entry };
-    logs.push(item);
-    await setSession({ logs: logs.slice(-LOG_LIMIT), pendingLogs: [...pendingLogs, item].slice(-LOG_LIMIT) });
+    const items = logBuffer;
+    logBuffer = [];
+    if (!items.length || !(await signedIn())) return;
+    const { logs, pendingLogs } = await getSessionKeys(["logs", "pendingLogs"]);
+    await setSession({ logs: [...logs, ...items].slice(-LOG_LIMIT), pendingLogs: [...pendingLogs, ...items].slice(-LOG_LIMIT) });
     queued();
   });
 }
@@ -274,7 +359,7 @@ export function log(entry: Omit<LogEntry, "t">): Promise<void> {
 /** Takes what is waiting to be sent; put it back with requeue() if sending fails. */
 export function takePending(): Promise<{ checks: ServerCheck[]; logs: LogEntry[] }> {
   return serial(async () => {
-    const { pendingChecks, pendingLogs } = await getSession();
+    const { pendingChecks, pendingLogs } = await getSessionKeys(["pendingChecks", "pendingLogs"]);
     if (pendingChecks.length || pendingLogs.length) await setSession({ pendingChecks: [], pendingLogs: [] });
     return { checks: pendingChecks, logs: pendingLogs };
   });
@@ -282,7 +367,7 @@ export function takePending(): Promise<{ checks: ServerCheck[]; logs: LogEntry[]
 
 export function requeue(checks: ServerCheck[], logs: LogEntry[]): Promise<void> {
   return serial(async () => {
-    const s = await getSession();
+    const s = await getSessionKeys(["pendingChecks", "pendingLogs"]);
     await setSession({
       pendingChecks: [...checks, ...s.pendingChecks].slice(-LOG_LIMIT),
       pendingLogs: [...logs, ...s.pendingLogs].slice(-LOG_LIMIT),

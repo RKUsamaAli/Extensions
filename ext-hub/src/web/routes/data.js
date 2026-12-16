@@ -29,7 +29,7 @@ function dataRoutes(services) {
             siteConfig: configStore.getSiteConfig(ext).config,
             // Sites RelaySwitch sends DIRECT (they fail through the proxy or don't need it).
             // proxyOnly: when not empty, only these sites go through the proxy (everything else is direct).
-            ...(ext === 'relayswitch' ? { proxyBypass: s.proxyBypass, proxyMode: s.proxyMode, proxyOnly: s.proxyMode === 'only' ? s.proxyOnly : [] } : {}),
+            ...(ext === 'relayswitch' ? { proxyBypass: s.proxyBypass, proxyMode: s.proxyMode, proxyOnly: s.proxyMode === 'only' ? s.proxyOnly : [], loginTrace: !!s.loginTrace } : {}),
             serverTime: services.clock.now()
         });
     });
