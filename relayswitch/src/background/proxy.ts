@@ -6,6 +6,8 @@ import { getLocal, getSession } from "../shared/storage";
 import { BROWSER_BYPASS, bypassRules } from "../core/bypass";
 import { buildOnlyPac, pacTarget } from "../core/pac";
 import { trace } from "./trace";
+import { renderUsername } from "../core/username";
+import { passwordTag } from "../core/trace";
 
 type ProxyValue = chrome.proxy.ProxyConfig;
 
@@ -41,6 +43,8 @@ export async function controlProblem(): Promise<string | null> {
  * user's sites and cookies are left alone. Best effort: a browser without
  * this API (or one that doesn't answer) just skips it. */
 export async function forgetProxyLogin(profile: ProxyProfile): Promise<void> {
+  // Chrome's saved login for this proxy is unknown now (a test may answer with another one).
+  appliedLogin.delete(`${profile.host}:${profile.port}`);
   if (!chrome.browsingData?.remove) return;
   const origins = [`http://${profile.host}`, `https://${profile.host}`];
   const ok = await callApi("browsingData.remove", (cb) => chrome.browsingData.remove({ origins }, { cookies: true }, () => cb()), 4000).then(
@@ -62,9 +66,30 @@ export async function onlyHosts(): Promise<string[]> {
   return (await getSession()).proxyOnly ?? [];
 }
 
+/** The login Chrome has saved per proxy (host:port), as far as this worker knows. */
+const appliedLogin = new Map<string, string>();
+
+function loginKey(profile: ProxyProfile, sessionId: number | null): string {
+  let user: string;
+  try {
+    user = renderUsername(profile.usernameTemplate, { session: sessionId, country: profile.country, city: profile.city });
+  } catch {
+    user = `?${Math.random()}`;
+  }
+  return `${user}\n${passwordTag(profile.password)}`;
+}
+
 export async function applyProxy(profile: ProxyProfile): Promise<void> {
   await clearProxySettings();
-  await forgetProxyLogin(profile);
+  // Clearing the saved login closes Chrome's open connections and costs an extra login round
+  // trip on the next page. Only needed when the login changed (another session number, a new
+  // password); a static proxy keeps its login and its warm connections.
+  const key = `${profile.host}:${profile.port}`;
+  const login = loginKey(profile, (await getSession()).sessionId);
+  if (appliedLogin.get(key) !== login) {
+    await forgetProxyLogin(profile);
+    appliedLogin.set(key, login);
+  }
   const only = await onlyHosts();
   const version = chrome.runtime.getManifest().version;
   if (only.length) {

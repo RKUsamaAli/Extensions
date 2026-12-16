@@ -20,6 +20,7 @@ import {
   deviceId,
   getLocal,
   getSession,
+  getSessionKeys,
   onQueued,
   requeue,
   serial,
@@ -128,45 +129,62 @@ export async function logout(): Promise<void> {
 // ---- loading ----
 
 let loading: Promise<void> | null = null;
+let loadingFull = false;
+/** When the check history and logs were last loaded (they are only needed on screen). */
+let extrasLoadedAt = 0;
 
-/** Loads proxies, scores and logs from the server into session storage. */
-export function loadAll(force = false): Promise<void> {
-  if (!loading) {
-    loading = (async () => {
-      if (!(await isSignedIn())) return;
-      const { loadedAt } = await getSession();
-      if (!force && loadedAt && Date.now() - loadedAt < STALE_MS) return;
-      // Send what is waiting first so the reloaded lists include it.
-      await flush().catch(() => {});
-      // Admins see every user's proxies (and their scores), unless they turned that off.
-      const admin = (await getSession()).auth?.user?.role === "admin";
-      const owner = admin && (await getLocal()).allUsers ? "?owner=all" : "";
-      const [proxies, checks, logs] = await Promise.all([
-        hub.get<{ items: ServerProxy[] }>(`/${EXT}/proxies${owner}`),
-        hub.get<{ stats: Record<string, { results: CheckResult[] }>; ipInfo?: Record<string, IpReputation> }>(`/${EXT}/checks${owner}`),
-        hub.get<{ items: LogEntry[] }>(`/${EXT}/logs?limit=${LOG_LIMIT}`),
-      ]);
-      const list = (proxies.items ?? []).map(toProfile);
-      const { activeProfileId } = await getLocal();
-      // The selected proxy must still exist on the server.
-      if (activeProfileId && !list.some((p) => p.id === activeProfileId)) {
-        await setLocal({ activeProfileId: list[0]?.id ?? null });
-      }
-      await serial(async () => {
-        const s = await getSession();
-        await setSession({
-          profiles: list,
-          stats: checksToStats(checks.stats),
-          ipInfo: checks.ipInfo && typeof checks.ipInfo === "object" ? checks.ipInfo : {},
-          // Keep entries recorded locally that are still on their way.
-          logs: [...(logs.items ?? []), ...s.pendingLogs].slice(-LOG_LIMIT),
-          loadedAt: Date.now(),
-        });
-      });
-    })().finally(() => {
-      loading = null;
-    });
+/**
+ * Loads the proxies from the server into session storage, and the check history and logs
+ * unless `light`. The background refresh every minute is light: reloading up to 2000 log
+ * lines and every check each minute cost network, CPU and big storage writes for nothing
+ * when no extension page is open. The popup and options page load everything.
+ */
+export function loadAll(force = false, light = false): Promise<void> {
+  if (loading) {
+    // A light load is running and the full one is wanted: run it afterwards.
+    return light || loadingFull ? loading : loading.then(() => loadAll(force, false));
   }
+  loadingFull = !light;
+  loading = (async () => {
+    if (!(await isSignedIn())) return;
+    const { loadedAt } = await getSession();
+    const now = Date.now();
+    const needProxies = force || !loadedAt || now - loadedAt >= STALE_MS;
+    const needExtras = !light && (force || now - extrasLoadedAt >= STALE_MS);
+    if (!needProxies && !needExtras) return;
+    // Send what is waiting first so the reloaded lists include it.
+    await flush().catch(() => {});
+    // Admins see every user's proxies (and their scores), unless they turned that off.
+    const admin = (await getSession()).auth?.user?.role === "admin";
+    const owner = admin && (await getLocal()).allUsers ? "?owner=all" : "";
+    const [proxies, checks, logs] = await Promise.all([
+      hub.get<{ items: ServerProxy[] }>(`/${EXT}/proxies${owner}`),
+      needExtras ? hub.get<{ stats: Record<string, { results: CheckResult[] }>; ipInfo?: Record<string, IpReputation> }>(`/${EXT}/checks${owner}`) : null,
+      needExtras ? hub.get<{ items: LogEntry[] }>(`/${EXT}/logs?limit=${LOG_LIMIT}`) : null,
+    ]);
+    const list = (proxies.items ?? []).map(toProfile);
+    const { activeProfileId } = await getLocal();
+    // The selected proxy must still exist on the server.
+    if (activeProfileId && !list.some((p) => p.id === activeProfileId)) {
+      await setLocal({ activeProfileId: list[0]?.id ?? null });
+    }
+    await serial(async () => {
+      const s = await getSessionKeys(["pendingLogs", "profiles"]);
+      const patch: Parameters<typeof setSession>[0] = { loadedAt: Date.now() };
+      // Unchanged proxies aren't written again (that would also drop the login cache).
+      if (JSON.stringify(s.profiles) !== JSON.stringify(list)) patch.profiles = list;
+      if (checks && logs) {
+        patch.stats = checksToStats(checks.stats);
+        patch.ipInfo = checks.ipInfo && typeof checks.ipInfo === "object" ? checks.ipInfo : {};
+        // Keep entries recorded locally that are still on their way.
+        patch.logs = [...(logs.items ?? []), ...s.pendingLogs].slice(-LOG_LIMIT);
+        extrasLoadedAt = Date.now();
+      }
+      await setSession(patch);
+    });
+  })().finally(() => {
+    loading = null;
+  });
   return loading;
 }
 
