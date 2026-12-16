@@ -2,6 +2,10 @@ import { build, context } from "esbuild";
 import { cpSync, mkdirSync, rmSync } from "node:fs";
 
 const watch = process.argv.includes("--watch");
+// Minified: the worker loads its code again each time Chrome wakes it, so less code starts
+// faster (spaces removed, local names shortened; not obfuscated). `--readable` and watch
+// build unminified.
+const minify = !watch && !process.argv.includes("--readable");
 const out = "dist";
 
 rmSync(out, { recursive: true, force: true });
@@ -24,7 +28,7 @@ const options = {
   format: "esm",
   target: "chrome120",
   sourcemap: watch ? "inline" : false,
-  minify: false, // readable code helps store review
+  minify,
   logLevel: "info",
   plugins: [{ name: "static", setup(b) { b.onEnd(copyStatic); } }],
 };
@@ -39,7 +43,7 @@ const contentOptions = {
   format: "iife",
   target: "chrome120",
   sourcemap: watch ? "inline" : false,
-  minify: false,
+  minify,
   logLevel: "info",
 };
 

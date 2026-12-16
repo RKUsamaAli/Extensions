@@ -51,6 +51,9 @@ interface SessionData {
   lastOkAt: number | null;
   /** Admin setting: write login trace lines (off = no per-request listeners). */
   loginTrace: boolean;
+  /** The login Chrome has saved per proxy (host:port → username + password tag). Kept for the
+   * browser session like Chrome's own login cache, so a worker restart doesn't clear it again. */
+  appliedLogins: Record<string, string>;
   /** Since when the proxy has been refusing the login (null = it isn't). */
   authTroubleSince: number | null;
 
@@ -62,11 +65,16 @@ interface SessionData {
   /** Why the last sign-in ended or failed, shown on the sign-in form. */
   authError: string | null;
   profiles: ProxyProfile[];
+  /** Score per proxy id, worked out by the server: value 0..100 (null = never checked), stale = old. */
+  scores: Record<string, { v: number | null; s?: boolean }>;
   /** Check history per proxy id, used for the score. */
   stats: Record<string, ProxyStats>;
   /** Exit IP reputation by IP, from the server (only when an admin switched it on). */
   ipInfo: Record<string, IpReputation>;
   logs: LogEntry[];
+  /** Version of the stored proxy list and scores: the server answers "unchanged" for it,
+   * so the check every minute sends and parses almost nothing. */
+  listVersion: string | null;
   /** When profiles/stats/logs were last loaded from the server. */
   loadedAt: number | null;
   /** Not yet sent to the server. */
@@ -110,15 +118,18 @@ const SESSION_DEFAULTS: SessionData = {
   softError: false,
   lastOkAt: null,
   loginTrace: false,
+  appliedLogins: {},
   authTroubleSince: null,
   accessToken: null,
   accessExpiresAt: null,
   auth: null,
   authError: null,
   profiles: [],
+  scores: {},
   stats: {},
   ipInfo: {},
   logs: [],
+  listVersion: null,
   loadedAt: null,
   pendingChecks: [],
   pendingLogs: [],
@@ -127,15 +138,44 @@ const SESSION_DEFAULTS: SessionData = {
 /** Keys older versions kept in storage.local; read once for the upload. */
 export const LEGACY_KEYS = ["profiles", "logs", "stats"] as const;
 
+// ---- copies in memory ----
+// Only the worker writes these storage areas (pages read through messages, the options page
+// only reads big entries directly), so it keeps a copy of everything but the big entries in
+// memory. Reads then cost nothing: a connect used to wait for dozens of storage reads (~1 ms
+// each), and every page load and proxy login read storage again.
+let localCopy: LocalData | null = null;
+let localGen = 0;
+let localLoading: Promise<LocalData> | null = null;
+
+/** The settings now, without waiting; null until they were read once. */
+export function localNow(): LocalData | null {
+  return localCopy ? { ...localCopy } : null;
+}
+
 export async function getLocal(): Promise<LocalData> {
-  const data = await callApi<Record<string, unknown>>("storage.local.get", (cb) => chrome.storage.local.get(LOCAL_DEFAULTS as unknown as Record<string, unknown>, cb));
-  return { ...LOCAL_DEFAULTS, ...(data ?? {}) } as LocalData;
+  if (localCopy) return { ...localCopy };
+  localLoading ??= (async () => {
+    const gen = localGen;
+    const data = await callApi<Record<string, unknown>>("storage.local.get", (cb) => chrome.storage.local.get(LOCAL_DEFAULTS as unknown as Record<string, unknown>, cb));
+    const value = { ...LOCAL_DEFAULTS, ...(data ?? {}) } as LocalData;
+    // Written meanwhile: this read may be older than the write, so don't keep it.
+    if (gen === localGen) localCopy = value;
+    return value;
+  })().finally(() => {
+    localLoading = null;
+  });
+  return { ...(await localLoading) };
 }
 
 export async function setLocal(patch: Partial<LocalData>): Promise<void> {
-  touched(patch);
-  await callApi("storage.local.set", (cb) => chrome.storage.local.set(patch, () => cb()));
-  touched(patch);
+  localGen++;
+  if (localCopy) Object.assign(localCopy, patch);
+  try {
+    await callApi("storage.local.set", (cb) => chrome.storage.local.set(patch, () => cb()));
+  } catch (err) {
+    localCopy = null; // unknown now: read it again next time
+    throw err;
+  }
 }
 
 /** The id of this install; created once. */
@@ -172,32 +212,69 @@ const hasSessionStorage = () => {
   }
 };
 
-/** Big entries (logs, check history): read only where they are used. Reading them on every
- * getSession made each proxy login answer read megabytes (115 ms instead of 6 ms). */
-const HEAVY_KEYS = ["logs", "pendingLogs", "stats", "ipInfo", "pendingChecks", "profiles"] as const;
-type HeavyKey = (typeof HEAVY_KEYS)[number];
-export type LightSession = Omit<SessionData, HeavyKey>;
-const LIGHT_DEFAULTS: LightSession = Object.fromEntries(
-  Object.entries(SESSION_DEFAULTS).filter(([k]) => !(HEAVY_KEYS as readonly string[]).includes(k)),
-) as LightSession;
+/** Big entries (logs, check history): never kept in memory, read only where they are used.
+ * Reading them on every getSession made each proxy login answer read megabytes. */
+const BIG_KEYS = ["logs", "pendingLogs", "stats", "ipInfo", "pendingChecks"] as const;
+/** Not part of getSession() (read with getSessionKeys), but kept in memory. */
+const LIST_KEYS = ["profiles", "scores"] as const;
+type BigKey = (typeof BIG_KEYS)[number];
+type ListKey = (typeof LIST_KEYS)[number];
+export type LightSession = Omit<SessionData, BigKey | ListKey>;
+type CopiedSession = Omit<SessionData, BigKey>;
+const isBig = (k: string) => (BIG_KEYS as readonly string[]).includes(k);
+const isList = (k: string) => (LIST_KEYS as readonly string[]).includes(k);
+const COPY_DEFAULTS = Object.fromEntries(Object.entries(SESSION_DEFAULTS).filter(([k]) => !isBig(k))) as CopiedSession;
 
-/** Everything except the big entries (see getSessionKeys). */
+let sessionCopy: CopiedSession | null = null;
+let sessionGen = 0;
+let sessionLoading: Promise<CopiedSession> | null = null;
+
+function loadSessionCopy(): Promise<CopiedSession> {
+  if (sessionCopy) return Promise.resolve(sessionCopy);
+  sessionLoading ??= (async () => {
+    const gen = sessionGen;
+    const data = hasSessionStorage()
+      ? await callApi<Record<string, unknown>>("storage.session.get", (cb) =>
+          chrome.storage.session.get(COPY_DEFAULTS as unknown as Record<string, unknown>, cb),
+        )
+      : pick(memorySession, Object.keys(COPY_DEFAULTS));
+    const value = { ...COPY_DEFAULTS, ...(data ?? {}) } as CopiedSession;
+    if (gen === sessionGen) sessionCopy = value;
+    return value;
+  })().finally(() => {
+    sessionLoading = null;
+  });
+  return sessionLoading;
+}
+
+function lightOf(c: CopiedSession): LightSession {
+  const out = { ...c } as Partial<CopiedSession>;
+  for (const k of LIST_KEYS) delete out[k];
+  return out as LightSession;
+}
+
+/** The session state now (without proxies and big entries), without waiting; null until read once. */
+export function sessionNow(): LightSession | null {
+  return sessionCopy ? lightOf(sessionCopy) : null;
+}
+
+/** Everything except the proxy list and the big entries (see getSessionKeys). */
 export async function getSession(): Promise<LightSession> {
-  if (!hasSessionStorage()) return { ...LIGHT_DEFAULTS, ...pick(memorySession, Object.keys(LIGHT_DEFAULTS)) } as LightSession;
-  const data = await callApi<Record<string, unknown>>("storage.session.get", (cb) =>
-    chrome.storage.session.get(LIGHT_DEFAULTS as unknown as Record<string, unknown>, cb),
-  );
-  return { ...LIGHT_DEFAULTS, ...(data ?? {}) } as LightSession;
+  return lightOf(await loadSessionCopy());
 }
 
 /** Only the given entries. */
 export async function getSessionKeys<K extends keyof SessionData>(keys: readonly K[]): Promise<Pick<SessionData, K>> {
-  const defaults = Object.fromEntries(keys.map((k) => [k, SESSION_DEFAULTS[k]])) as Pick<SessionData, K>;
-  if (!hasSessionStorage()) return { ...defaults, ...pick(memorySession, keys as readonly string[]) } as Pick<SessionData, K>;
-  const data = await callApi<Record<string, unknown>>("storage.session.get", (cb) =>
-    chrome.storage.session.get(defaults as unknown as Record<string, unknown>, cb),
-  );
-  return { ...defaults, ...(data ?? {}) } as Pick<SessionData, K>;
+  const copy = await loadSessionCopy();
+  const out = {} as Pick<SessionData, K>;
+  const big = keys.filter((k) => isBig(k as string));
+  for (const k of keys) if (!isBig(k as string)) out[k] = copy[k as keyof CopiedSession] as SessionData[K];
+  if (!big.length) return out;
+  const defaults = Object.fromEntries(big.map((k) => [k, SESSION_DEFAULTS[k]]));
+  const data = hasSessionStorage()
+    ? await callApi<Record<string, unknown>>("storage.session.get", (cb) => chrome.storage.session.get(defaults, cb))
+    : pick(memorySession, big as readonly string[]);
+  return { ...out, ...defaults, ...(data ?? {}) } as Pick<SessionData, K>;
 }
 
 function pick(o: object, keys: readonly string[]): Record<string, unknown> {
@@ -207,51 +284,46 @@ function pick(o: object, keys: readonly string[]): Record<string, unknown> {
 export async function setSession(patch: Partial<SessionData>): Promise<void> {
   // A new status is a hard one unless the caller says otherwise.
   if ("status" in patch && !("softError" in patch)) patch = { ...patch, softError: false };
-  touched(patch);
+  sessionGen++;
+  if (sessionCopy) for (const [k, v] of Object.entries(patch)) if (!isBig(k)) (sessionCopy as Record<string, unknown>)[k] = v;
   if (!hasSessionStorage()) {
     Object.assign(memorySession, patch);
     return;
   }
-  await callApi("storage.session.set", (cb) => chrome.storage.session.set(patch, () => cb()));
-  touched(patch);
+  try {
+    await callApi("storage.session.set", (cb) => chrome.storage.session.set(patch, () => cb()));
+  } catch (err) {
+    sessionCopy = null;
+    throw err;
+  }
 }
 
-// ---- what the proxy login answer needs, kept in memory ----
+// ---- what the proxy login answer needs ----
 
 export interface LoginState {
   enabled: boolean;
   profile: ProxyProfile | null;
   sessionId: number | null;
 }
-const LOGIN_KEYS = new Set(["enabled", "activeProfileId", "profiles", "sessionId", "refreshToken"]);
-let loginCache: Promise<LoginState> | null = null;
 
-/** Dropped when one of its entries changes (before and after the write). */
-function touched(patch: object): void {
-  if (Object.keys(patch).some((k) => LOGIN_KEYS.has(k))) loginCache = null;
+function loginOf(local: LocalData, s: CopiedSession): LoginState {
+  const profile = s.profiles.find((p) => p.id === local.activeProfileId) ?? s.profiles[0] ?? null;
+  return { enabled: local.enabled, profile, sessionId: s.sessionId };
 }
 
-/** The proxy login answer reads this instead of storage: the login reaches the proxy in
- * about 1 ms however much is stored (logs, check history). */
-export function loginState(): Promise<LoginState> {
-  loginCache ??= (async () => {
-    const [local, s] = await Promise.all([getLocal(), getSessionKeys(["profiles", "sessionId"])]);
-    const profile = s.profiles.find((p) => p.id === local.activeProfileId) ?? s.profiles[0] ?? null;
-    return { enabled: local.enabled, profile, sessionId: s.sessionId };
-  })();
-  const mine = loginCache;
-  mine.catch(() => {
-    if (loginCache === mine) loginCache = null;
-  });
-  return mine;
+/** The login answer right now, from memory (no waiting at all); null until storage was read once. */
+export function loginStateNow(): LoginState | null {
+  return localCopy && sessionCopy ? loginOf(localCopy, sessionCopy) : null;
 }
 
-// Changes made outside these helpers (another extension page) drop it too.
-try {
-  chrome.storage.onChanged.addListener((changes) => touched(changes));
-} catch {
-  // no storage events here
+export async function loginState(): Promise<LoginState> {
+  const [local, s] = await Promise.all([getLocal(), loadSessionCopy()]);
+  return loginOf(local, s);
 }
+
+// Read both once when the worker starts, so the first login answer doesn't wait.
+void getLocal().catch(() => {});
+void loadSessionCopy().catch(() => {});
 
 /** Forget every piece of server data held by this browser. */
 export async function clearServerData(): Promise<void> {
@@ -260,9 +332,11 @@ export async function clearServerData(): Promise<void> {
     accessExpiresAt: null,
     auth: null,
     profiles: [],
+    scores: {},
     stats: {},
     ipInfo: {},
     logs: [],
+    listVersion: null,
     loadedAt: null,
     pendingChecks: [],
     pendingLogs: [],

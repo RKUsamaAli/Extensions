@@ -11,7 +11,8 @@ import {
   toProfile,
   type ServerProxy,
 } from "../core/hubdata";
-import type { CheckResult, LogEntry } from "../core/types";
+import type { CheckResult, LogEntry, ProxyStats } from "../core/types";
+import { scoreOf } from "../core/score";
 import { FLUSH_MS, LOG_LIMIT, MAX_BATCH, STALE_MS } from "../shared/config";
 import { EXT, Hub, HubError, type Bootstrap, type HubStore } from "../shared/hub";
 import type { AuthInfo } from "../shared/messages";
@@ -131,6 +132,21 @@ export async function logout(): Promise<void> {
 
 let loading: Promise<void> | null = null;
 let loadingFull = false;
+/** Checks were sent since the last load: the scores on the server changed. */
+let scoresChanged = false;
+
+type ProxyList = { items?: ServerProxy[]; scores?: Record<string, { v: number | null; s?: boolean }>; version?: string; unchanged?: boolean };
+
+/** Scores from a check history (only for a server that doesn't send them). */
+function scoresFrom(stats: Record<string, ProxyStats>): Record<string, { v: number | null; s?: boolean }> {
+  const now = Date.now();
+  return Object.fromEntries(
+    Object.entries(stats).map(([id, st]) => {
+      const sc = scoreOf(st.results ?? [], now);
+      return [id, sc.stale ? { v: sc.value, s: true } : { v: sc.value }];
+    }),
+  );
+}
 /** When the check history and logs were last loaded (they are only needed on screen). */
 let extrasLoadedAt = 0;
 
@@ -148,32 +164,39 @@ export function loadAll(force = false, light = false): Promise<void> {
   loadingFull = !light;
   loading = (async () => {
     if (!(await isSignedIn())) return;
-    const { loadedAt } = await getSession();
+    const { loadedAt, listVersion } = await getSession();
     const now = Date.now();
-    const needProxies = force || !loadedAt || now - loadedAt >= STALE_MS;
+    const needProxies = force || scoresChanged || !loadedAt || now - loadedAt >= STALE_MS;
     const needExtras = !light && (force || now - extrasLoadedAt >= STALE_MS);
     if (!needProxies && !needExtras) return;
     // Send what is waiting first so the reloaded lists include it.
     await flush().catch(() => {});
     // Admins see every user's proxies (and their scores), unless they turned that off.
     const admin = (await getSession()).auth?.user?.role === "admin";
-    const owner = admin && (await getLocal()).allUsers ? "?owner=all" : "";
+    const owner = admin && (await getLocal()).allUsers ? "owner=all" : "";
+    scoresChanged = false;
     const [proxies, checks, logs] = await Promise.all([
-      hub.get<{ items: ServerProxy[] }>(`/${EXT}/proxies${owner}`),
-      needExtras ? hub.get<{ stats: Record<string, { results: CheckResult[] }>; ipInfo?: Record<string, IpReputation> }>(`/${EXT}/checks${owner}`) : null,
+      hub.get<ProxyList>(`/${EXT}/proxies?scores=1${owner ? `&${owner}` : ""}${listVersion && !force ? `&v=${encodeURIComponent(listVersion)}` : ""}`),
+      needExtras ? hub.get<{ stats: Record<string, { results: CheckResult[] }>; ipInfo?: Record<string, IpReputation> }>(`/${EXT}/checks${owner ? `?${owner}` : ""}`) : null,
       needExtras ? hub.get<{ items: LogEntry[] }>(`/${EXT}/logs?limit=${LOG_LIMIT}`) : null,
     ]);
-    const list = (proxies.items ?? []).map(toProfile);
+    if (proxies.unchanged && !checks) {
+      await setSession({ loadedAt: Date.now() });
+      return;
+    }
+    const list = proxies.unchanged ? (await getSessionKeys(["profiles"])).profiles : (proxies.items ?? []).map(toProfile);
     const { activeProfileId } = await getLocal();
     // The selected proxy must still exist on the server.
     if (activeProfileId && !list.some((p) => p.id === activeProfileId)) {
       await setLocal({ activeProfileId: list[0]?.id ?? null });
     }
     await serial(async () => {
-      const s = await getSessionKeys(["pendingLogs", "profiles"]);
-      const patch: Parameters<typeof setSession>[0] = { loadedAt: Date.now() };
-      // Unchanged proxies aren't written again (that would also drop the login cache).
+      const s = await getSessionKeys(["pendingLogs", "profiles", "scores"]);
+      const patch: Parameters<typeof setSession>[0] = { loadedAt: Date.now(), listVersion: typeof proxies.version === "string" ? proxies.version : null };
+      // Unchanged proxies aren't written again.
       if (JSON.stringify(s.profiles) !== JSON.stringify(list)) patch.profiles = list;
+      const scores = proxies.unchanged ? null : proxies.scores && typeof proxies.scores === "object" ? proxies.scores : checks ? scoresFrom(checksToStats(checks.stats)) : null;
+      if (scores && JSON.stringify(scores) !== JSON.stringify(s.scores)) patch.scores = scores;
       if (checks && logs) {
         patch.stats = checksToStats(checks.stats);
         patch.ipInfo = checks.ipInfo && typeof checks.ipInfo === "object" ? checks.ipInfo : {};
@@ -239,6 +262,7 @@ export function flush(): Promise<void> {
         for (const part of chunk(checks, MAX_BATCH)) {
           await hub.post(`/${EXT}/checks`, { items: part });
           sentChecks += part.length;
+          scoresChanged = true;
         }
         for (const part of chunk(logs, MAX_BATCH)) {
           await hub.post(`/${EXT}/logs`, { items: part });
