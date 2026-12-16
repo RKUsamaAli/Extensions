@@ -49,6 +49,8 @@ interface SessionData {
   bootstrapAt: number | null;
   /** Last time a page loaded through the proxy (proof that it works). */
   lastOkAt: number | null;
+  /** Admin setting: write login trace lines (off = no per-request listeners). */
+  loginTrace: boolean;
   /** Since when the proxy has been refusing the login (null = it isn't). */
   authTroubleSince: number | null;
 
@@ -107,6 +109,7 @@ const SESSION_DEFAULTS: SessionData = {
   proxyUnresponsive: false,
   softError: false,
   lastOkAt: null,
+  loginTrace: false,
   authTroubleSince: null,
   accessToken: null,
   accessExpiresAt: null,

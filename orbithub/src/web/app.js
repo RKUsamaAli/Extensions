@@ -10,6 +10,7 @@
 const path = require('path');
 const fs = require('fs');
 const express = require('express');
+const compression = require('compression');
 const mw = require('./middleware');
 const { authRoutes } = require('./routes/auth');
 const { dataRoutes } = require('./routes/data');
@@ -27,6 +28,16 @@ function createApp(services, { logger = createLogger(services.config.logLevel) }
     app.set('etag', false);
 
     app.use(mw.securityHeaders(config));
+    // gzip: the proxy, check and log lists shrink 5-10x. Live alert streams stay uncompressed
+    // (compression would hold their events back).
+    app.use(
+        compression({
+            filter: (req, res) =>
+                !String(req.headers.accept || '').includes('text/event-stream') &&
+                !String(res.getHeader('Content-Type') || '').includes('text/event-stream') &&
+                compression.filter(req, res)
+        })
+    );
 
     app.get('/healthz', (_req, res) => {
         services.db.prepare('SELECT 1').get();

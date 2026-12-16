@@ -56,6 +56,11 @@ export default async function settingsPage() {
     el("h2", null, "Exit IP reputation"),
     el("label", { class: "check" }, ipRep, "Check proxy exit IPs at proxycheck.io"),
     el("p", { class: "hint" }, "Shows a risk score (0–100) and flags (known proxy, VPN, datacenter, Tor, compromised) next to each proxy's exit IP, so you can see when a site may block or challenge it. Each exit IP is sent to proxycheck.io once a day at most. Without a key it allows 100 lookups a day; for more, put a free key in PROXYCHECK_KEY on the server.")) : null;
+  const trace = el("input", { type: "checkbox", name: "loginTrace", checked: !!v.loginTrace, testid: "settings-loginTrace" });
+  const traceCard = bypassCard ? el("div", { class: "card" },
+    el("h2", null, "Login trace (debugging)"),
+    el("label", { class: "check" }, trace, "Log every proxy login and 407 in ProxyDeck"),
+    el("p", { class: "hint" }, "Turn on when a user has proxy login problems: the logs then show each login the proxy asks for, the username sent (never the password), and every 407. Turn it off again afterwards: it makes the extension watch every request, which costs a little speed, mostly on phones. Takes effect within 5 minutes.")) : null;
   const form = el(
     "form",
     { novalidate: true, testid: "settings-form" },
@@ -63,6 +68,7 @@ export default async function settingsPage() {
     bypassCard,
     modeCard,
     repCard,
+    traceCard,
     el(
       "div",
       { class: "card" },
@@ -86,7 +92,7 @@ export default async function settingsPage() {
         ...(EXTS.some((x) => x.id === "proxydeck") ? { iosMinVersion: iosMin.value.trim() || null } : {}),
         minVersion: Object.fromEntries(perExt.map((p) => [p.x.id, p.minVersion.value.trim() || null])),
         enabled: Object.fromEntries(perExt.map((p) => [p.x.id, p.enabled.checked])),
-        ...(bypassCard ? { proxyBypass: bypass.value.split(/[\s,]+/).filter(Boolean), ipReputation: ipRep.checked, proxyMode: modeOnly.checked ? "only" : "all", proxyOnly: only.value.split(/[\s,]+/).filter(Boolean) } : {}),
+        ...(bypassCard ? { proxyBypass: bypass.value.split(/[\s,]+/).filter(Boolean), ipReputation: ipRep.checked, loginTrace: trace.checked, proxyMode: modeOnly.checked ? "only" : "all", proxyOnly: only.value.split(/[\s,]+/).filter(Boolean) } : {}),
       };
       const saved = await put("/admin/settings", values);
       if (bypassCard) bypass.value = (saved.values.proxyBypass || []).join("\n");

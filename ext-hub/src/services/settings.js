@@ -10,6 +10,7 @@
  *                     "only": only the sites in proxyOnly go through it, the rest connects directly
  *   proxyOnly         sites that use the proxy when proxyMode is "only" (same format as proxyBypass)
  *   ipReputation      look up proxy exit IPs at proxycheck.io (risk score, proxy / VPN / hosting flags)
+ *   loginTrace        the extension logs every proxy login challenge and 407 ("trace" lines); for debugging
  */
 const { EXTS, isExt } = require('../lib/util');
 const { E } = require('../lib/errors');
@@ -21,6 +22,7 @@ const DEFAULTS = Object.freeze({
     logRetentionDays: 90,
     proxyBypass: [],
     ipReputation: false,
+    loginTrace: false,
     proxyMode: 'all',
     proxyOnly: []
 });
@@ -59,6 +61,7 @@ function createSettings({ db, clock }) {
         const next = {};
         if ('allowSignup' in patch) next.allowSignup = !!patch.allowSignup;
         if ('ipReputation' in patch) next.ipReputation = !!patch.ipReputation;
+        if ('loginTrace' in patch) next.loginTrace = !!patch.loginTrace;
         if ('logRetentionDays' in patch) {
             const n = Number(patch.logRetentionDays);
             if (!Number.isInteger(n) || n < 1 || n > 3650) fields.logRetentionDays = 'Enter a number of days (1–3650).';

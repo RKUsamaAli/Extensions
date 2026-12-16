@@ -1,7 +1,9 @@
 export const IP_CHECK_URL = "https://api.ipify.org?format=json";
-/** Per IP service; checkExitIp tries up to three. */
+/** Per IP service; checkExitIp asks all of them at once. */
 export const IP_CHECK_TIMEOUT_MS = 7_000;
-export const LOG_LIMIT = 2000;
+/** Log lines kept in the browser (the panel keeps the full log on the server). Every log
+ * write rewrites this list, so smaller is faster, mostly on phones. */
+export const LOG_LIMIT = 500;
 export const TEST_URL = "http://api.ipify.org/?format=json";
 export const BYPASS_LIST = [
   "localhost",

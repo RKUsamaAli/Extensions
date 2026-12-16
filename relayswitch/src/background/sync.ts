@@ -110,6 +110,7 @@ export async function bootstrap(): Promise<Bootstrap> {
     authError: b.enabled === false ? "RelaySwitch is switched off by the admin right now." : null,
     bypass: Array.isArray(b.proxyBypass) ? b.proxyBypass.filter((x) => typeof x === "string") : [],
     proxyOnly: b.proxyMode === "only" && Array.isArray(b.proxyOnly) ? b.proxyOnly.filter((x) => typeof x === "string") : [],
+    loginTrace: b.loginTrace === true,
     bootstrapAt: Date.now(),
   });
   if (b.enabled === false) throw new HubError("ext_disabled", "RelaySwitch is switched off by the admin right now.", 503);
